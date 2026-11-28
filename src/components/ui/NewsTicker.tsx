@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "EXPO 58.1 — expo@58.1.0（11/26）で、読み込み前の分割チャンクが誤って致命的エラーになる問題が直りました",
-    "SONNET 4.5 — Claude API の Sonnet 4.5 は 11/30 で提供終了、残り2日です。連携しているアプリは移行先を確認してください",
-    "IME — iOS 18 以降、日本語の変換中に TextField が落ちるという報告が出ています",
-    "SEARCH — ⌘K の検索で、最近開いたもの以外のプロジェクトも見つかるようになりました（11/26）",
-    "GEMINI 2.5 — 12/1 から gemini-2.5 系は別モデルへ自動で回ります。残り3日、アプリに埋め込んだモデル名を確認しましょう",
-    "ICON — アプリのアイコンが更新されないときの解説が、よく読まれています",
+    "EXPO 58.1 — expo@58.1.0（11/26）が最新のままです。SwiftPM でビルドするモジュールの依存が整理されました",
+    "OPUS 4.5 — Claude API の Opus 4.5 は 2027/1/22 で提供終了と告知されました。移行先は claude-opus-5-5 です",
+    "SONNET 4.5 — Claude API の Sonnet 4.5 は明日 11/30 で提供終了、残り1日です。アプリが呼ぶモデル名を確認してください",
+    "HMR — 複数のプロジェクトを同時に開くと、開発サーバーが落ちるという報告が出ています",
+    "ICON — アプリのアイコンが更新されないときの解説が、引き続きよく読まれています",
+    "DESIGN — AI のモデル名はアプリに直書きせず、サーバー側で切り替えられるようにしておくと安心です",
   ],
   en: [
-    "EXPO 58.1 — expo@58.1.0 (11/26) fixes false fatal errors when loading split chunks that weren't preloaded",
-    "SONNET 4.5 — Sonnet 4.5 retires from the Claude API on 11/30, 2 days left. Check what your app calls next",
-    "IME — Users report TextField crashing on iOS 18+ while composing Japanese or other CJK text",
-    "SEARCH — Cmd+K search now finds any project, not just the ones you opened recently (11/26)",
-    "GEMINI 2.5 — From 12/1, gemini-2.5 models reroute to newer ones. 3 days left to check model names in your app",
-    "ICON — Our guide to app icons that won't update is one of the most-read pages",
+    "EXPO 58.1 — expo@58.1.0 (11/26) is still current, with cleaner dependencies for SwiftPM-built modules",
+    "OPUS 4.5 — Opus 4.5 is now scheduled to retire from the Claude API on 2027/1/22. Move to claude-opus-5-5",
+    "SONNET 4.5 — Sonnet 4.5 retires from the Claude API tomorrow, 11/30. Check which model your app calls",
+    "HMR — Users report the dev server crashing when several projects are open at once",
+    "ICON — Our guide to app icons that won't update is still one of the most-read pages",
+    "DESIGN — Keep AI model names out of your app binary so you can switch them server-side",
   ]
 };
 
