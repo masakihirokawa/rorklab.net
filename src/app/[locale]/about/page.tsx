@@ -110,7 +110,6 @@ export default async function AboutPage({ params }: Props) {
       sameAs: [
         ...SOCIAL_LINKS.map((l) => l.href),
         "https://dolice.net",
-        "https://dolice.net",
         "https://linktr.ee/masakihirokawa",
         "https://designer.org/!315944",
       ],
@@ -152,8 +151,8 @@ export default async function AboutPage({ params }: Props) {
           <Ext href={isJa ? "https://dolice.net" : "https://dolice.net/en/"}>dolice.net</Ext>
           {isJa ? "（公式サイト）" : " (Official Website)"}
           <br />
-          <Ext href="https://dolice.net">dolice.net</Ext>
-          {isJa ? "（アート・ポートフォリオ）" : " (Art Portfolio)"}
+          <Ext href={isJa ? "https://dolice.net/art/" : "https://dolice.net/en/art/"}>{isJa ? "dolice.net/art" : "dolice.net/en/art"}</Ext>
+          {isJa ? "（現代美術・作品一覧）" : " (Contemporary Art)"}
           <br />
           <Ext href="https://dolice.base.shop">dolice.base.shop</Ext>
           {isJa ? "（アートショップ）" : " (Art Shop)"}
