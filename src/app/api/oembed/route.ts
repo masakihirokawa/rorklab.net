@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     type: "link",
     title: SITE_NAME,
     author_name: "Masaki Hirokawa",
-    author_url: "https://dolice.design",
+    author_url: "https://dolice.net",
     provider_name: SITE_NAME,
     provider_url: SITE_URL,
     thumbnail_url: OG_IMAGE,
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
   <type>link</type>
   <title>${SITE_NAME}</title>
   <author_name>Masaki Hirokawa</author_name>
-  <author_url>https://dolice.design</author_url>
+  <author_url>https://dolice.net</author_url>
   <provider_name>${SITE_NAME}</provider_name>
   <provider_url>${SITE_URL}</provider_url>
   <thumbnail_url>${OG_IMAGE}</thumbnail_url>

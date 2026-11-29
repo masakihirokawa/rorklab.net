@@ -144,7 +144,7 @@ export default async function BlogPostPage({ params }: Props) {
             author: {
               "@type": "Person",
               name: "Masaki Hirokawa",
-              url: "https://dolice.design",
+              url: "https://dolice.net",
             },
             publisher: {
               "@type": "Organization",

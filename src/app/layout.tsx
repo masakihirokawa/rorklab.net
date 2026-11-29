@@ -15,7 +15,7 @@ export const metadata: Metadata = {
     "React Native", "Expo", "モバイルアプリ", "App Store",
     "Rork tutorial", "Rork guide", "Rork Lab",
   ],
-  authors: [{ name: "Masaki Hirokawa", url: "https://dolice.design" }],
+  authors: [{ name: "Masaki Hirokawa", url: "https://dolice.net" }],
   creator: "Masaki Hirokawa",
   publisher: "Rork Lab",
   openGraph: {

@@ -84,8 +84,8 @@ export default async function LocaleLayout({
               url: "https://rorklab.net",
               logo: "https://rorklab.net/icon-512.png",
               description: "Rork / Rork Max の実践ガイド＆ナレッジベース",
-              founder: { "@type": "Person", name: "Masaki Hirokawa", url: "https://dolice.design" },
-              sameAs: ["https://dolice.design", "https://dolice.net"],
+              founder: { "@type": "Person", name: "Masaki Hirokawa", url: "https://dolice.net" },
+              sameAs: ["https://dolice.net"],
             }),
           }}
         />
