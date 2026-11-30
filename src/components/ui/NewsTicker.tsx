@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "EXPO 58.1 — Expo は週末の新版なし。expo@58.1.0（11/26）が最新です",
-    "RORK — Rork のチャットで、Rork が見た画像を確かめられるようになりました（11/29 の更新）",
-    "SONNET 4.5 — Claude API の Sonnet 4.5 は本日 11/30 で提供終了です。アプリの呼び出し先を確認を",
-    "AUDIO — expo-audio で再生を止めても、iOS で資源が解放されないという報告が出ています",
-    "GITHUB — コードを自分の GitHub にも置くか、Rork の中だけで持つか。判断の分かれ目を整理します",
-    "COST — アプリに足した AI 機能の月額は、モデルの切替前後で見積もり直しておくと安心です",
+    "RORK — Rork のオートメーションが、設定したタイムゾーンどおりに動くようになりました（11/30 の更新）",
+    "EXPO 58.1 — Expo は expo@58.1.0（11/26）が最新です",
+    "2.5 ROUTE — 本日 12/1 から Gemini 2.5 系は自動で振り替わります。アプリの呼び出し先と単価を確認を",
+    "DEEP LINK — 通知やリンクから開いたとき、元の画面や値が失われるという報告が出ています",
+    "SUPABASE — AI が作ったアプリの裏側の設定を、公開前に確かめたいという声が増えています",
+    "DESIGN — 通知やリンクから開いたときの戻る先を先に決めておくと、起動のたびに迷いません",
   ],
   en: [
-    "EXPO 58.1 — No new Expo release over the weekend. expo@58.1.0 (11/26) is still current",
-    "RORK — Rork chats now let you see the images Rork looked at (11/29 update)",
-    "SONNET 4.5 — Today, 11/30, is Sonnet 4.5's last day on the Claude API. Check what your app calls",
-    "AUDIO — Reports say expo-audio players on iOS keep their resources even after being removed",
-    "GITHUB — Keep your code in your own GitHub repo too, or only inside Rork? How to decide",
-    "COST — Re-estimate the monthly cost of your app's AI features before and after a model switch",
+    "RORK — Rork automations now run on time in whatever time zone they were set (11/30 update)",
+    "EXPO 58.1 — expo@58.1.0 (11/26) is still the latest Expo release",
+    "2.5 ROUTE — From today, 12/1, Gemini 2.5 calls are rerouted. Check what your app calls and the new rates",
+    "DEEP LINK — Reports say opening an app from a notification or link can lose the screen and its params",
+    "SUPABASE — More builders want to check the backend settings of AI-built apps before launch",
+    "DESIGN — Decide where a notification or link should land first, and launches stop getting lost",
   ]
 };
 
