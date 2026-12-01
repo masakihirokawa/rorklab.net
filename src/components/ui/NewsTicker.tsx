@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "RORK — Rork のオートメーションが、設定したタイムゾーンどおりに動くようになりました（11/30 の更新）",
-    "EXPO 58.1 — Expo は expo@58.1.0（11/26）が最新です",
-    "2.5 ROUTE — 本日 12/1 から Gemini 2.5 系は自動で振り替わります。アプリの呼び出し先と単価を確認を",
-    "DEEP LINK — 通知やリンクから開いたとき、元の画面や値が失われるという報告が出ています",
-    "SUPABASE — AI が作ったアプリの裏側の設定を、公開前に確かめたいという声が増えています",
-    "DESIGN — 通知やリンクから開いたときの戻る先を先に決めておくと、起動のたびに迷いません",
+    "SUBDOMAIN — Rork で Web アプリをサブドメインだけにつなげるように。ルートと www は今のまま残せます（12/1）",
+    "UPDATES — expo-updates 58.0.23 で、Android のリリースビルドが古い runtime version を埋め込む件が直りました",
+    "FLASH END — Gemini Flash 系の導入価格は 12/31 まで。残り29日です。AI 機能の月額を見直す時期です",
+    "HMR — 開発サーバーが別のサーバーのバンドルを拾って終了してしまう、という報告が出ています",
+    "FIRST VIEW — 通常起動・通知・リンクで最初に開く画面を表にしておくと、戻り先の取り違えが減ります",
+    "CARBON — Gemini 4 Carbon・Argon が標準単価に。AI 機能の単価を見積もり直すなら入力 $4.00・出力 $20.00（1M）です",
   ],
   en: [
-    "RORK — Rork automations now run on time in whatever time zone they were set (11/30 update)",
-    "EXPO 58.1 — expo@58.1.0 (11/26) is still the latest Expo release",
-    "2.5 ROUTE — From today, 12/1, Gemini 2.5 calls are rerouted. Check what your app calls and the new rates",
-    "DEEP LINK — Reports say opening an app from a notification or link can lose the screen and its params",
-    "SUPABASE — More builders want to check the backend settings of AI-built apps before launch",
-    "DESIGN — Decide where a notification or link should land first, and launches stop getting lost",
+    "SUBDOMAIN — Rork can now connect your web app to a subdomain only, leaving your root domain and www untouched (12/1)",
+    "UPDATES — expo-updates 58.0.23 fixes Android release builds embedding a stale runtime version",
+    "FLASH END — Intro pricing for Gemini Flash models ends 12/31, 29 days from now. Time to recheck AI feature costs",
+    "HMR — Some report the dev server picking up another server's bundle and then exiting",
+    "FIRST VIEW — Map the first screen for a normal launch, a notification, and a link, and back navigation stops surprising you",
+    "CARBON — Gemini 4 Carbon and Argon are now at standard rates: $4.00 input, $20.00 output per 1M tokens",
   ]
 };
 
