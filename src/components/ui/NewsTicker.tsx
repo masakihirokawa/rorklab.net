@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "SUBDOMAIN — Rork で Web アプリをサブドメインだけにつなげるように。ルートと www は今のまま残せます（12/1）",
-    "UPDATES — expo-updates 58.0.23 で、Android のリリースビルドが古い runtime version を埋め込む件が直りました",
-    "FLASH END — Gemini Flash 系の導入価格は 12/31 まで。残り29日です。AI 機能の月額を見直す時期です",
-    "HMR — 開発サーバーが別のサーバーのバンドルを拾って終了してしまう、という報告が出ています",
-    "FIRST VIEW — 通常起動・通知・リンクで最初に開く画面を表にしておくと、戻り先の取り違えが減ります",
-    "CARBON — Gemini 4 Carbon・Argon が標準単価に。AI 機能の単価を見積もり直すなら入力 $4.00・出力 $20.00（1M）です",
+    "ANIMATE — Rork で四足動物の 3D モデルに、用意された127種のアニメーションを付けられるようになりました",
+    "METRO 0.88 — expo@58.1.1 で Metro 0.88.1 に。破壊的な変更は Expo の既定設定で外されています",
+    "FLASH END — AI 機能で使う Gemini Flash 系の導入価格は 12/31 で終了。残り28日です",
+    "SANDBOX — macOS のサンドボックス内で expo run:ios が動かない、という報告が出ています",
+    "PNPM — pnpm のローカルモジュールが EAS Build で登録されない件など、モノレポ構成の問いが続いています",
+    "IOS 27 — 2027年4月から、App Store Connect への提出には iOS 27 SDK 以降が必要になります",
   ],
   en: [
-    "SUBDOMAIN — Rork can now connect your web app to a subdomain only, leaving your root domain and www untouched (12/1)",
-    "UPDATES — expo-updates 58.0.23 fixes Android release builds embedding a stale runtime version",
-    "FLASH END — Intro pricing for Gemini Flash models ends 12/31, 29 days from now. Time to recheck AI feature costs",
-    "HMR — Some report the dev server picking up another server's bundle and then exiting",
-    "FIRST VIEW — Map the first screen for a normal launch, a notification, and a link, and back navigation stops surprising you",
-    "CARBON — Gemini 4 Carbon and Argon are now at standard rates: $4.00 input, $20.00 output per 1M tokens",
+    "ANIMATE — Rork can now animate a 3D four-legged animal with 127 ready-made animations",
+    "METRO 0.88 — expo@58.1.1 moves to Metro 0.88.1, with Expo's defaults opting out of its breaking changes",
+    "FLASH END — Launch pricing for the Gemini Flash models behind AI features ends on 12/31, 28 days from now",
+    "SANDBOX — Some developers report expo run:ios failing inside a macOS sandbox",
+    "PNPM — Monorepo questions keep coming, such as local pnpm modules missing from EAS Build",
+    "IOS 27 — From April 2027, App Store Connect uploads require the iOS 27 SDK or later",
   ]
 };
 
