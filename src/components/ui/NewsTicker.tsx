@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "ANIMATE — Rork で四足動物の 3D モデルに、用意された127種のアニメーションを付けられるようになりました",
-    "METRO 0.88 — expo@58.1.1 で Metro 0.88.1 に。破壊的な変更は Expo の既定設定で外されています",
-    "FLASH END — AI 機能で使う Gemini Flash 系の導入価格は 12/31 で終了。残り28日です",
-    "SANDBOX — macOS のサンドボックス内で expo run:ios が動かない、という報告が出ています",
-    "PNPM — pnpm のローカルモジュールが EAS Build で登録されない件など、モノレポ構成の問いが続いています",
-    "IOS 27 — 2027年4月から、App Store Connect への提出には iOS 27 SDK 以降が必要になります",
+    "ANIMATE — Rork で四足動物の 3D モデルに、用意された127種のアニメーションを付けられるようになりました（12/2）",
+    "FLASH END — AI 機能で使う Gemini Flash 系の導入価格は 12/31 で終了。残り27日です",
+    "ROUTER — expo-router 58.0.32 以降、パラメータを undefined にしても再利用された画面に古い値が残る、という報告が出ています",
+    "PODFILE — アプリが増えてきたら、iOS の依存は最低バージョン・取得元・版の固定の方針を先に揃えておくと迷いません",
+    "ENV — eas.json に書いた環境変数が prebuild で読めないときは、値がどの段階で渡るかを確かめましょう",
+    "COST — 公開までの固定費は、Apple と Google の登録料、Rork の月額を年単位で並べると見通せます",
   ],
   en: [
-    "ANIMATE — Rork can now animate a 3D four-legged animal with 127 ready-made animations",
-    "METRO 0.88 — expo@58.1.1 moves to Metro 0.88.1, with Expo's defaults opting out of its breaking changes",
-    "FLASH END — Launch pricing for the Gemini Flash models behind AI features ends on 12/31, 28 days from now",
-    "SANDBOX — Some developers report expo run:ios failing inside a macOS sandbox",
-    "PNPM — Monorepo questions keep coming, such as local pnpm modules missing from EAS Build",
-    "IOS 27 — From April 2027, App Store Connect uploads require the iOS 27 SDK or later",
+    "ANIMATE — Rork can now animate a 3D model of a four-legged animal with 127 ready-made animations (12/2)",
+    "FLASH END — Intro pricing for the Gemini Flash models behind your AI features ends on 12/31, 27 days from now",
+    "ROUTER — Since expo-router 58.0.32, a reused screen can keep an old param even after it is set to undefined, users report",
+    "PODFILE — Once you ship several apps, settle iOS dependency rules early: minimum version, source and pinned versions",
+    "ENV — If an eas.json variable is missing during prebuild, check at which stage the value is passed in",
+    "COST — Lay out Apple and Google developer fees plus your Rork plan per year to see the real cost of shipping",
   ]
 };
 
