@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "EXPO 58.1 — expo@58.1.1（12/2）で Metro が 0.88.1 に。Expo の既定設定は、まだ対応していない新機能を切った状態で入ります",
-    "XMAS PET — Rork のチャットのペットが 12/1〜1/10 は冬の装いに。設定の Preferences で Pet をオンにすると表示されます",
-    "FLASH END — Gemini Flash 系の導入価格は 12/31 で終了。残り26日です。アプリの AI 機能の月額を見直す時期です",
-    "AUTH LINK — Android でログイン後に App Link でアプリへ戻らない、という報告が出ています。expo-web-browser の版の確かめ方が問われています",
-    "ENROLL — Apple Developer Program は個人か法人かで、ストアの表示名と後からの譲渡のしやすさが変わります。最初に決めておきましょう",
-    "SDK 27 — 2027年4月から、App Store Connect へのアップロードには iOS 27 SDK 以降が必要になります。準備は年明けからで間に合います",
+    "STEER — 12/5 から、Rork が作業中でも送った指示をすぐ反映させるか、順番待ちにするかを選べるようになりました",
+    "EXPO 58.1 — Expo の最新は expo@58.1.1（12/2・Metro 0.88.1）のままです。上げる前に手元のビルドを確かめておくと安心です",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り25日。アプリ内 AI 機能の月額を見積もり直す時期です",
+    "SPLASH — 再読み込みのタイミングでスプラッシュ画面が残り、タップも効かなくなる、という問いが出ています",
+    "SDK 27 — 2027年4月から App Store Connect へのアップロードは iOS 27 SDK 以降が必須に。年明けに段取りを決めておきましょう",
+    "DEV MODE — 実機で最初に動かすときは、端末のデベロッパモードと、ビルドに使う Apple ID が揃っているかを先に確かめます",
   ],
   en: [
-    "EXPO 58.1 — expo@58.1.1 (12/2) moves Metro to 0.88.1. Expo's default config ships with the new features it doesn't support yet turned off",
-    "XMAS PET — Rork's chat pet wears winter outfits from 12/1 to 1/10. Turn on Pet under Preferences in Settings to see it",
-    "FLASH END — Introductory Gemini Flash pricing ends on 12/31, 26 days away. A good time to recheck what your app's AI features cost",
-    "AUTH LINK — Some report Android sign-ins not returning to the app through an App Link. Checking the expo-web-browser version is the question",
-    "ENROLL — Enrolling in the Apple Developer Program as an individual or an organization changes your store name and how easily you can transfer apps",
-    "SDK 27 — From April 2027, App Store Connect uploads need the iOS 27 SDK or later. Starting in January leaves enough time",
+    "STEER — Since 12/5 you can choose whether a message sent while Rork is working takes effect right away or waits in the queue",
+    "EXPO 58.1 — Expo is still at expo@58.1.1 (12/2, Metro 0.88.1). Worth checking your own build before upgrading",
+    "PRICE — Intro pricing for Gemini 3.8, 3.7 and 3.6 Flash ends 12/31, 25 days out. A good time to re-estimate in-app AI costs",
+    "SPLASH — Some developers see the splash screen stay up after a reload, with taps passing straight through",
+    "SDK 27 — From April 2027, App Store Connect uploads need the iOS 27 SDK or later. Plan the switch early in the new year",
+    "DEV MODE — Before the first run on a real device, check Developer Mode on the phone and the Apple ID your build uses",
   ]
 };
 
