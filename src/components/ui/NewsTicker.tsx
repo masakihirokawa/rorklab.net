@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "STEER — 12/5 から、Rork が作業中でも送った指示をすぐ反映させるか、順番待ちにするかを選べるようになりました",
-    "EXPO 58.1 — Expo の最新は expo@58.1.1（12/2・Metro 0.88.1）のままです。上げる前に手元のビルドを確かめておくと安心です",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り25日。アプリ内 AI 機能の月額を見積もり直す時期です",
-    "SPLASH — 再読み込みのタイミングでスプラッシュ画面が残り、タップも効かなくなる、という問いが出ています",
-    "SDK 27 — 2027年4月から App Store Connect へのアップロードは iOS 27 SDK 以降が必須に。年明けに段取りを決めておきましょう",
-    "DEV MODE — 実機で最初に動かすときは、端末のデベロッパモードと、ビルドに使う Apple ID が揃っているかを先に確かめます",
+    "STEER — Rork の作業中に送る発言を、すぐ反映させるか順番待ちにするか選べるようになりました（12/5・全員に提供）",
+    "RN 0.89 — React Native 0.89 は RC5 まで進みました（12/3）。安定版の前に手元のアプリで動作を確かめておけます",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り24日です。アプリ内 AI 機能の月額を見直しましょう",
+    "PASSWORD — Android で表示中のパスワードにキーボードの候補が出る、という報告がありました。入力欄の設定の見直しが論点です",
+    "SDK 27 — 2027年4月から App Store Connect へのアップロードに iOS 27 SDK 以降が必要になります。年明けに準備を",
+    "EXPO 58.1 — Expo の最新は expo@58.1.1（12/2）です。SDK 58 に上げたあとは小さな修正版をこまめに取り込みましょう",
   ],
   en: [
-    "STEER — Since 12/5 you can choose whether a message sent while Rork is working takes effect right away or waits in the queue",
-    "EXPO 58.1 — Expo is still at expo@58.1.1 (12/2, Metro 0.88.1). Worth checking your own build before upgrading",
-    "PRICE — Intro pricing for Gemini 3.8, 3.7 and 3.6 Flash ends 12/31, 25 days out. A good time to re-estimate in-app AI costs",
-    "SPLASH — Some developers see the splash screen stay up after a reload, with taps passing straight through",
-    "SDK 27 — From April 2027, App Store Connect uploads need the iOS 27 SDK or later. Plan the switch early in the new year",
-    "DEV MODE — Before the first run on a real device, check Developer Mode on the phone and the Apple ID your build uses",
+    "STEER — While Rork is working, you can now choose whether a new message steers the run right away or waits in the queue (12/5, for everyone)",
+    "RN 0.89 — React Native 0.89 has reached RC5 (12/3). A good time to try your app on it before the stable release",
+    "PRICE — Intro pricing for Gemini 3.8, 3.7 and 3.6 Flash ends 12/31, 24 days away. Recheck the monthly cost of in-app AI features",
+    "PASSWORD — A report says Android keyboards offered suggestions for a visible password. The fix is in how the field is set up",
+    "SDK 27 — From April 2027, uploads to App Store Connect need the iOS 27 SDK or later. Plan for it in the new year",
+    "EXPO 58.1 — The latest Expo is expo@58.1.1 (12/2). After moving to SDK 58, keep picking up the small patch releases",
   ]
 };
 
