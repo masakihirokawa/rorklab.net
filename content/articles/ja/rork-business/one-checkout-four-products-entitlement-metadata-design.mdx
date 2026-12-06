@@ -5,6 +5,7 @@ category: "rork-business"
 level: "advanced"
 premium: true
 date: "2026-09-22T11:00"
+updated: "2026-12-06T19:41"
 author: "Rork Lab"
 description: "チップ・記事単体・月額・買い切りの4商品を1つの Checkout に通したところ、決済成功をそのまま権限に変える実装が三度危うくなりました。金額ではなく metadata で分岐させ、権限ストアが読めない日は拒否側へ倒すまでの運用記録です。"
 tags: ["Stripe", "課金設計", "権限管理", "Cloudflare Workers", "収益化"]
@@ -53,6 +54,24 @@ highlights:
 種別は動きません。「これはチップです」という宣言は、値段を変えても通貨を変えても、意味が変わらないのです。
 
 ですので、発行の時点で種別を確定し、それを決済の外側まで運ぶ形にしました。Stripe の場合は Checkout Session の `metadata` がその器になります。詳しい仕様は [Stripe の Checkout Session ドキュメント](https://docs.stripe.com/api/checkout/sessions/create) に書かれています。
+
+この設計の土台になる Stripe 側の決まりごとを、2026年12月時点で公式のドキュメントと突き合わせ直しました。書いた当初の私は、このうち2つを思い込みで済ませておりました。
+
+<table>
+<thead>
+<tr><th>項目</th><th>公式の記述（要旨）</th><th>この記事での扱い</th></tr>
+</thead>
+<tbody>
+<tr><td>metadata の上限</td><td>キーと値の組は合計50個まで。キーは40文字、値は500文字まで。キーに角括弧は使えない</td><td>plan_type・article_slug・return_url の3つだけを載せる</td></tr>
+<tr><td>metadata の見え方</td><td>シークレットキーでの取得時だけ返り、公開可能キーでの取得では伏せられる。顧客には表示されない</td><td>判定はサーバー側だけで行う</td></tr>
+<tr><td>関連オブジェクトへの引き継ぎ</td><td>自動では写らない。Subscription へは subscription_data.metadata、PaymentIntent へは payment_intent_data.metadata で別に渡す</td><td>月額は Subscription 側にも plan_type を書く</td></tr>
+<tr><td>payment_status の値</td><td>paid／unpaid／no_payment_required の3つ。unpaid は「資金がまだ口座に入っていない」状態</td><td>unpaid のあいだは権限を作らない</td></tr>
+<tr><td>発行の起点</td><td>戻り先ページだけでの発行は不可。webhook が必須で、戻り先ページは「すぐ見せる」ための補助</td><td>webhook と戻り先ページが同じ関数を呼ぶ</td></tr>
+<tr><td>重複呼び出し</td><td>同じ Checkout Session で発行処理が複数回・同時に呼ばれうる</td><td>同じ値を同じキーに書くだけの形にする</td></tr>
+</tbody>
+</table>
+
+出典は [Stripe の Metadata ガイド](https://docs.stripe.com/metadata)、[Checkout Session オブジェクトの payment_status](https://docs.stripe.com/api/checkout/sessions/object)、[Checkout の注文処理（Fulfill orders）](https://docs.stripe.com/checkout/fulfillment) です。表の下3行が、後半で書き直したコードにつながっております。
 
 ## 発行側で plan_type を確定させます
 
@@ -104,6 +123,28 @@ const session = await stripe.checkout.sessions.create({
 
 そのぶん、価格を追加したのに Set へ入れ忘れると上位の権限が開いてしまいます。ここは後述する公開前の検算で毎回潰すようにしました。
 
+ただ、いま読み返すと、後半で書く「判断できないときは閉じる」という線引きと、この既定値は向きが逆なのです。同じ方針で揃えるなら、知らない priceId は発行の時点で止めるほうが筋が通ります。
+
+```ts
+// 既定値を持たない版。未知の priceId は決済を始める前に止める
+const PREMIUM_PRICE_IDS = new Set(["price_premium_jpy_2480", "price_premium_usd_15"]);
+
+function resolvePlanType(priceId: string, mode: string): PlanType | null {
+  if (mode === "subscription") return "pro";
+  if (TIP_PRICE_IDS.has(priceId)) return "tip";
+  if (ARTICLE_PRICE_IDS.has(priceId)) return "article";
+  if (PREMIUM_PRICE_IDS.has(priceId)) return "premium";
+  return null; // 知らない商品は売らない
+}
+
+const planType = resolvePlanType(priceId, mode);
+if (!planType) {
+  return NextResponse.json({ error: `unknown priceId: ${priceId}` }, { status: 400 });
+}
+```
+
+この版ですと、Set への登録を忘れたときの症状は「上位の権限が開く」から「購入ボタンを押すと 400 が返る」へ変わります。売り損じは起きますが、気づいた日に1行足せば済みますし、誤って開いた権限を数え直す必要もありません。どちらの版を選ぶにしても、公開前の検算は外さないようにしております。
+
 記事単体の `articleSlug` を 400 で落としているのは、ここを通してしまうと「支払い済みだが何も開かない」という、いちばん謝りにくい状態が生まれるためです。決済が始まる前に止めるほうが、はるかに丁寧なのです。
 
 ## 受け取り側は金額を見ません
@@ -114,11 +155,16 @@ const session = await stripe.checkout.sessions.create({
 // app/api/verify-session/route.ts — 受け取り側は metadata だけを見る
 const session = await stripe.checkout.sessions.retrieve(sessionId);
 
-if (session.payment_status !== "paid" && session.status !== "complete") {
-  return redirectWithError("payment");
+// status が complete でも、資金が入っていなければ unpaid のまま戻ってくる
+if (session.payment_status === "unpaid") {
+  return redirectToPending(session.metadata?.return_url); // 「お支払いの確認待ちです」を出すだけ
 }
 
 const planType = session.metadata?.plan_type;
+const KNOWN = new Set(["tip", "article", "pro", "premium"]);
+if (!planType || !KNOWN.has(planType)) {
+  return redirectWithError("plan"); // 宣言の無い決済では何も開けない
+}
 
 // チップ: 感謝だけを返し、権限は一切作らない
 if (planType === "tip") {
@@ -140,7 +186,9 @@ await kv.put(`site:rorklab:${email}`, JSON.stringify({ type, session_id: session
 });
 ```
 
-`planType` が未知の値だった場合にどこへ落ちるかは、一度紙に書いて確かめました。上のコードでは会員側へ流れますので、`metadata` を書き忘れた商品を足すと、そこが穴になります。
+`planType` が未知の値だった場合にどこへ落ちるかは、一度紙に書いて確かめました。書いた当初のコードには `KNOWN` の確認が無く、会員側へ流れておりましたので、`metadata` を書き忘れた商品を足すとそこが穴になっていたのです。いまは上のとおり、宣言の無い決済はエラー側へ落としております。
+
+もう一つ、最初の条件式も書き直しました。当初は `payment_status !== "paid" && status !== "complete"` と書いていたのですが、これですと `status` が `complete` でありさえすれば通ってしまいます。Stripe の公式では、銀行振込やコンビニ決済のように後から入金が確定する支払い方法は、Checkout が完了した時点では `payment_status` が `unpaid` のままで、入金後に `checkout.session.async_payment_succeeded` が届く、と説明されております。カードしか受け付けていないうちは表に出ませんが、支払い方法を1つ足した日に「まだ払われていないのに開く」状態が生まれる書き方でした。
 
 私は発行側のテストで「4種類すべてが `metadata.plan_type` を持つ」ことを先に固定し、受け取り側は宣言を信じる形に寄せました。両側で二重に推測させると、どちらが正なのか分からなくなってしまうのです。
 
@@ -188,6 +236,136 @@ Cookie を追記にしたのは、2本目を買っていただいたときに1�
 
 KV と Cookie の二重持ちは冗長に見えますが、役割が違います。Cookie はその端末をすぐ通すため、KV は端末を変えても復元できるようにするためのものです。
 
+## 戻り先のページだけで発行すると、届かない方が出ます
+
+ここまでのコードは、決済後に戻ってくる `verify-session` で権限を書き込む形でした。読み返して手が止まったのは、Stripe の公式に「戻り先ページだけを発行の起点にはできない」とはっきり書かれていたことです。支払いを終えた直後に通信が切れれば、戻り先のページは読み込まれないまま終わります。月額のプランを売る場合と、入金が遅れて確定する支払い方法を受け付ける場合は、webhook が必須とされております。
+
+ですので、発行の処理を1つの関数にまとめ、webhook と戻り先ページの両方からそれを呼ぶ形にしました。戻り先ページは「その場ですぐ見せる」ため、webhook は「必ず届ける」ための入口です。
+
+```ts
+// lib/fulfill.ts — 何度呼ばれても、結果が同じになるように書く
+const ARTICLE_TTL = 10 * 365 * 24 * 3600;
+const PREMIUM_TTL = 10 * 365 * 24 * 3600;
+const PRO_TTL = 31 * 24 * 3600;
+
+type GrantResult =
+  | { kind: "pending" }
+  | { kind: "thanks" }
+  | { kind: "article"; email: string; slug: string }
+  | { kind: "member"; email: string }
+  | { kind: "error"; reason: string };
+
+export async function fulfillCheckout(sessionId: string, kv: KVNamespace): Promise<GrantResult> {
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  if (session.payment_status === "unpaid") return { kind: "pending" }; // 入金待ち。開けない
+
+  const planType = session.metadata?.plan_type;
+  const email = session.customer_details?.email?.trim().toLowerCase();
+
+  switch (planType) {
+    case "tip":
+      return { kind: "thanks" };
+    case "article": {
+      const slug = session.metadata?.article_slug;
+      if (!email || !slug) return { kind: "error", reason: "article" };
+      // 値に時刻を入れない。二度目の呼び出しでも同じ値が同じキーに入るだけにする
+      await kv.put(
+        `site:rorklab:article:${email}:${slug}`,
+        JSON.stringify({ type: "article", slug, session_id: sessionId }),
+        { expirationTtl: ARTICLE_TTL },
+      );
+      return { kind: "article", email, slug };
+    }
+    case "pro":
+    case "premium": {
+      if (!email) return { kind: "error", reason: "email" };
+      await kv.put(
+        `site:rorklab:${email}`,
+        JSON.stringify({ type: planType, session_id: sessionId }),
+        { expirationTtl: planType === "premium" ? PREMIUM_TTL : PRO_TTL },
+      );
+      return { kind: "member", email };
+    }
+    default:
+      return { kind: "error", reason: "unknown_plan" }; // 宣言の無い決済は開けずに記録だけ残す
+  }
+}
+```
+
+公式は「同じ Checkout Session で、発行処理が複数回、同時に呼ばれることがある」と書いております。最初は「発行済み」の印を KV に置いて二度目を弾こうと考えたのですが、Cloudflare の KV は結果整合で、書き込みがほかの拠点から見えるまで60秒以上かかる場合がある、と公式に書かれております。ロックの代わりには使えません。そこで、印で弾くのではなく、**何度書いても同じ結果になる値だけを書く**ほうへ寄せました。記事単体の節のコードでは値に `purchased_at` を入れておりましたが、発行関数のほうで外したのはこの理由です。
+
+webhook の受け口はこうなります。署名の検証には、JSON として読む前の生の本文が要ります。
+
+```ts
+// app/api/stripe-webhook/route.ts — 支払いの事実はここで受ける
+import Stripe from "stripe";
+
+export async function POST(request: Request) {
+  const stripe = new Stripe(env.STRIPE_SECRET_KEY);
+  const signature = request.headers.get("stripe-signature");
+  if (!signature) return new Response("missing signature", { status: 400 });
+
+  const payload = await request.text(); // JSON.parse した後の文字列では署名が一致しない
+  let event: Stripe.Event;
+  try {
+    // Workers では同期版の constructEvent ではなく非同期版を使う
+    event = await stripe.webhooks.constructEventAsync(payload, signature, env.STRIPE_WEBHOOK_SECRET);
+  } catch {
+    return new Response("invalid signature", { status: 400 });
+  }
+
+  if (
+    event.type === "checkout.session.completed" ||
+    event.type === "checkout.session.async_payment_succeeded"
+  ) {
+    await fulfillCheckout(event.data.object.id, env.PREMIUM_ACCESS); // 戻り先ページと同じ関数
+  }
+  return new Response("ok", { status: 200 });
+}
+```
+
+戻り先ページの側は、同じ `fulfillCheckout` を呼んだ結果に応じて、記事へ戻すか、お礼を出すか、確認待ちを出すかを選ぶだけになります。Cookie への追記は、端末をすぐ通すための仕事ですので、戻り先ページの側に残しました。
+
+月額のプランには、もう一手間かかります。Checkout Session の `metadata` は Subscription へ自動では写りませんので、更新や解約の通知（Subscription や Invoice のイベント）を受けたときに「これは何のプランか」が分からなくなるのです。発行のときに `subscription_data.metadata` にも同じ `plan_type` を書いておきます。
+
+```ts
+const session = await stripe.checkout.sessions.create({
+  mode,
+  line_items: [{ price: priceId, quantity: 1 }],
+  metadata: { plan_type: planType, ...(articleSlug && { article_slug: articleSlug }) },
+  // 月額だけ、Subscription 本体にも宣言を持たせる。更新・解約のイベントはこちらを読む
+  ...(mode === "subscription" && { subscription_data: { metadata: { plan_type: planType } } }),
+  success_url: `${baseUrl}/api/verify-session?session_id={CHECKOUT_SESSION_ID}&locale=${locale}`,
+  cancel_url: cancelUrl ?? `${baseUrl}/${locale === "en" ? "en/" : ""}support`,
+});
+```
+
+## 症状から逆に辿る切り分け表
+
+不具合の報告は、たいてい「開かない」か「開きすぎる」のどちらかの形で届きます。私が実際に確かめる順に並べました。
+
+<table>
+<thead>
+<tr><th>症状</th><th>原因の候補</th><th>確かめ方</th><th>直し方</th></tr>
+</thead>
+<tbody>
+<tr><td>チップだけ払った方に会員ページが開く</td><td>受け取り側が plan_type を見ずに会員権を書いている／未知の plan_type が会員側へ流れる</td><td>テスト環境でチップを1回通し、KV に `site:rorklab:EMAIL` が増えていないかを見る</td><td>plan_type の分岐を先に置き、未知の値はエラー側へ落とす</td></tr>
+<tr><td>支払ったのに記事が開かない（たまに起きる）</td><td>戻り先ページが読み込まれずに終わった。webhook が無い</td><td>Stripe のダッシュボードで該当 Session が complete か、webhook の配信記録があるかを見る</td><td>webhook から同じ発行関数を呼ぶ</td></tr>
+<tr><td>コンビニ・銀行振込の方が、入金前に読めてしまう</td><td>`status === "complete"` だけで通している</td><td>Session の `payment_status` が `unpaid` のまま権限が書かれていないかを見る</td><td>unpaid は確認待ちに回し、`async_payment_succeeded` で発行する</td></tr>
+<tr><td>2本目を買ったら1本目が閉じた</td><td>Cookie を追記ではなく上書きしている</td><td>ブラウザの Cookie `article_purchases` を Base64 で戻し、slugs の中身を見る</td><td>既存の配列を読んでから追加する</td></tr>
+<tr><td>別の端末では開かない</td><td>Cookie だけで判定し、KV に書いていない／KV の反映待ち</td><td>KV に `site:rorklab:article:EMAIL:SLUG` があるかを見る。直後なら1分ほど置いて再確認する</td><td>KV への書き込みを発行関数に入れ、端末の復元はメールで照合する</td></tr>
+<tr><td>webhook が 400 を返し続ける</td><td>本文を JSON として読んでから検証している／署名用のシークレットが別のエンドポイントのもの</td><td>`request.text()` の生の本文で検証しているか、`whsec_` の値がそのエンドポイントのものかを見る</td><td>生の本文で `constructEventAsync` に渡す</td></tr>
+</tbody>
+</table>
+
+## よくある誤解を3つ
+
+**「success_url に戻ってきたら、発行してよい」**。戻ってくることは保証されません。公式は、支払い直後に通信が切れる例を挙げて、webhook を必須としております。戻り先ページは、webhook より先にその場で見せるための補助として使うものです。
+
+**「`status` が `complete` なら支払い済み」**。`complete` は Checkout の手続きが終わったという意味で、資金が入ったかどうかは `payment_status` が答えます。公式の説明では、`unpaid` は「資金がまだ口座に入っていない」状態です。
+
+**「Session に書いた metadata は、月額の Subscription にも残る」**。残りません。Stripe の metadata は関連オブジェクトへ自動では写らず、Subscription へは `subscription_data.metadata` で別に渡す決まりです。更新や解約のイベントで種別が読めずに困るのは、たいていここです。
+
 ## 権限ストアが読めなかった夜に決めたこと
 
 ここが、いちばん直感に反した部分でした。権限ストアが一時的に読めないとき、私は最初「読めない＝判断できない＝とりあえず見せる」と書いていたのです。
@@ -228,6 +406,12 @@ async function canViewArticle(email: string | null, slug: string): Promise<boole
 
 使用量で課金する形まで広げる場合は、この「宣言を運ぶ」考え方がもう一段効いてきます。単価が可変になるほど、金額からの逆算は成り立たなくなるからです。実装の入口は [Rork × Stripe Meter で使用量課金を実装する](/articles/rork-dev/rork-stripe-meter-billing-usage-based-pricing) に書いております。
 
+## 次に詰まるのは、月額の更新と解約です
+
+ここまでで「買った瞬間に何を開けるか」は揃いますが、月額のプランにはその先があります。31日の有効期限で持たせている会員権は、更新のたびに延ばし、解約されたら延ばさずに切れるのを待つ、という運用になります。
+
+Subscription 側の `metadata` に `plan_type` を書いておけば、更新や解約のイベントを受けたときにも「これは pro の更新だ」と判定できます。逆に書いていないと、イベントから Checkout Session まで辿り直す処理が必要になり、そこでまた金額を見たくなってしまうのです。宣言を運ぶ先を Session だけで終わらせない、というのが、商品を4つに増やしたあとでいちばん効いた手直しでした。
+
 ## いま公開前に通している3つの確認
 
 手順にしておかないと、商品を足した日に限って抜けてしまいます。私が実際に通しているのは次の3つです。
@@ -235,6 +419,8 @@ async function canViewArticle(email: string | null, slug: string): Promise<boole
 1. **4種類すべてで、Checkout の `metadata.plan_type` が空でないことをテストで固定します。** 発行側のユニットテストで `resolvePlanType` を4通り呼び、返り値を突き合わせるだけで足ります。
 2. **テスト環境で、チップの決済を1回通して会員ページを開きます。** 会員ページが閉じたままであることを目で見ます。ここを自動化しない理由は、閉じている状態は「何も起きない」ため、アサーションを書き忘れても緑になってしまうからです。
 3. **権限ストアのバインディングを外した状態で、有料記事を開きます。** ペイウォールが出れば正しく、本文が出たら拒否側への倒し方が抜けています。
+
+商品を足したり支払い方法を増やしたりした日には、Stripe CLI の `stripe listen` で webhook をローカルへ転送し、`checkout.session.completed` を受けて `fulfillCheckout` が二度呼ばれても KV の値が変わらないことも確かめております。
 
 3つ目は、ローカルで環境変数を1つ空にするだけで再現できます。個人開発ですと障害を待って確かめるわけにもいきませんので、壊した状態を自分で作るのがいちばん早いのです。
 

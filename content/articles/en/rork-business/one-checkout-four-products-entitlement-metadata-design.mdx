@@ -5,6 +5,7 @@ category: "rork-business"
 level: "advanced"
 premium: true
 date: "2026-09-22T11:00"
+updated: "2026-12-06T19:41"
 author: "Rork Lab"
 description: "Tips, single articles, monthly plans and lifetime access all came back from Stripe looking identical. Here is how I moved entitlement off the amount and onto metadata, and why I now fail closed when the entitlement store goes quiet."
 tags: ["Stripe", "Monetization", "Entitlements", "Cloudflare Workers", "Billing"]
@@ -53,6 +54,24 @@ Amounts move, though, and they move for reasons that have nothing to do with acc
 A declared type does not move. "This is a tip" means the same thing after a price change and in any currency.
 
 So the type is fixed at creation and carried out past the payment layer. With Stripe that container is the Checkout Session's `metadata` field, described in [the Checkout Session API reference](https://docs.stripe.com/api/checkout/sessions/create).
+
+In December 2026 I went back through Stripe's own documentation for the rules this design leans on. When I first wrote the handler, I had taken two of them on faith.
+
+<table>
+<thead>
+<tr><th>Topic</th><th>What the docs say</th><th>How this article uses it</th></tr>
+</thead>
+<tbody>
+<tr><td>Metadata limits</td><td>Up to 50 key-value pairs; keys up to 40 characters, values up to 500; no square brackets in keys</td><td>Only plan_type, article_slug and return_url are stored</td></tr>
+<tr><td>Who can see metadata</td><td>Returned only to secret-key requests and redacted for publishable-key requests; not shown to customers</td><td>All entitlement decisions stay on the server</td></tr>
+<tr><td>Copying to related objects</td><td>Not automatic. Use subscription_data.metadata for the Subscription and payment_intent_data.metadata for the PaymentIntent</td><td>The monthly plan also writes plan_type onto the Subscription</td></tr>
+<tr><td>payment_status values</td><td>paid, unpaid, no_payment_required. unpaid means the funds are not yet available in your account</td><td>No entitlement is created while unpaid</td></tr>
+<tr><td>Where fulfillment starts</td><td>The landing page alone is not enough; webhooks are required, and the landing page is there for immediacy</td><td>Webhook and landing page call the same function</td></tr>
+<tr><td>Duplicate calls</td><td>Fulfillment may run more than once, possibly concurrently, for the same Checkout Session</td><td>Every write is the same value to the same key</td></tr>
+</tbody>
+</table>
+
+Sources: [Stripe's metadata guide](https://docs.stripe.com/metadata), [the payment_status field on the Checkout Session object](https://docs.stripe.com/api/checkout/sessions/object), and [Fulfill orders for Checkout](https://docs.stripe.com/checkout/fulfillment). The bottom three rows are what forced the rewrites later in this piece.
 
 ## Decide plan_type on the creating side
 
@@ -104,6 +123,28 @@ Defaulting to `premium` is a choice I'd rather explain than hide. My assumption 
 
 The cost of that assumption is real: forget to add a new price to the right Set and the higher entitlement opens. I pay for it with the pre-release check described further down.
 
+Reading it again, though, that default points the opposite way from the fail-closed rule I describe later. If I want one policy across the whole flow, an unknown price ID should be stopped before checkout even begins.
+
+```ts
+// A version with no default: unknown price IDs never reach Stripe
+const PREMIUM_PRICE_IDS = new Set(["price_premium_usd_15", "price_premium_jpy_2480"]);
+
+function resolvePlanType(priceId: string, mode: string): PlanType | null {
+  if (mode === "subscription") return "pro";
+  if (TIP_PRICE_IDS.has(priceId)) return "tip";
+  if (ARTICLE_PRICE_IDS.has(priceId)) return "article";
+  if (PREMIUM_PRICE_IDS.has(priceId)) return "premium";
+  return null; // don't sell what you haven't declared
+}
+
+const planType = resolvePlanType(priceId, mode);
+if (!planType) {
+  return NextResponse.json({ error: `unknown priceId: ${priceId}` }, { status: 400 });
+}
+```
+
+With this version, forgetting to register a price changes the symptom from "a higher tier opens" to "the buy button returns a 400". You lose a sale until you notice, but the fix is one line and there is nothing to claw back. Whichever version you keep, the pre-release check stays.
+
 Rejecting a missing `articleSlug` with a 400 exists to prevent the state that is hardest to apologise for, where someone has paid and nothing opens. Stopping before the payment starts is simply kinder.
 
 ## The receiving side never looks at the amount
@@ -114,11 +155,16 @@ The handler's job is not to re-derive the price. It is to follow the declared ty
 // app/api/verify-session/route.ts — read metadata, nothing else
 const session = await stripe.checkout.sessions.retrieve(sessionId);
 
-if (session.payment_status !== "paid" && session.status !== "complete") {
-  return redirectWithError("payment");
+// A session can be complete while the money has not arrived yet
+if (session.payment_status === "unpaid") {
+  return redirectToPending(session.metadata?.return_url); // "we're waiting for your payment to clear"
 }
 
 const planType = session.metadata?.plan_type;
+const KNOWN = new Set(["tip", "article", "pro", "premium"]);
+if (!planType || !KNOWN.has(planType)) {
+  return redirectWithError("plan"); // no declaration, no access
+}
 
 // Tip: say thank you, create no entitlement whatsoever
 if (planType === "tip") {
@@ -140,7 +186,9 @@ await kv.put(`site:rorklab:${email}`, JSON.stringify({ type, session_id: session
 });
 ```
 
-I sat down with paper to trace where an unknown `planType` lands. In the code above it falls through to the membership branch, so a product shipped without metadata becomes a hole.
+I sat down with paper to trace where an unknown `planType` lands. My original version had no `KNOWN` check, so it fell through to the membership branch and any product shipped without metadata became a hole. It now lands on the error path instead.
+
+The first condition needed rewriting too. I had written `payment_status !== "paid" && status !== "complete"`, which lets anything through as long as `status` is `complete`. Stripe's documentation is explicit that delayed payment methods such as bank transfers complete Checkout while `payment_status` is still `unpaid`, and send `checkout.session.async_payment_succeeded` once the money clears. With cards only, the bug stays hidden. The day you add a second payment method, it starts opening content for people who have not actually paid yet.
 
 My fix was to pin "all four types carry `metadata.plan_type`" with a test on the creating side, and let the receiving side trust the declaration. When both sides guess independently, neither one is authoritative.
 
@@ -188,6 +236,136 @@ Old cookie formats are rebuilt silently rather than throwing, since an exception
 
 Holding the grant in both KV and a cookie looks redundant, but the two do different jobs. The cookie lets this device through right away; KV lets the same person recover on another device.
 
+## If the landing page is your only trigger, some buyers get nothing
+
+Everything so far writes the entitlement in `verify-session`, the page Stripe redirects to. What stopped me was a plain sentence in Stripe's docs: you can't rely on the landing page alone, because the customer may lose their connection right after paying and never load it. If you sell subscriptions or accept delayed payment methods, webhooks are required.
+
+So fulfillment became one function, called from both the webhook and the landing page. The landing page is there so people see their purchase immediately; the webhook is there so nobody is ever missed.
+
+```ts
+// lib/fulfill.ts — written so that calling it twice changes nothing
+const ARTICLE_TTL = 10 * 365 * 24 * 3600;
+const PREMIUM_TTL = 10 * 365 * 24 * 3600;
+const PRO_TTL = 31 * 24 * 3600;
+
+type GrantResult =
+  | { kind: "pending" }
+  | { kind: "thanks" }
+  | { kind: "article"; email: string; slug: string }
+  | { kind: "member"; email: string }
+  | { kind: "error"; reason: string };
+
+export async function fulfillCheckout(sessionId: string, kv: KVNamespace): Promise<GrantResult> {
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  if (session.payment_status === "unpaid") return { kind: "pending" }; // funds not in yet
+
+  const planType = session.metadata?.plan_type;
+  const email = session.customer_details?.email?.trim().toLowerCase();
+
+  switch (planType) {
+    case "tip":
+      return { kind: "thanks" };
+    case "article": {
+      const slug = session.metadata?.article_slug;
+      if (!email || !slug) return { kind: "error", reason: "article" };
+      // No timestamps in the value: a second call writes exactly the same thing
+      await kv.put(
+        `site:rorklab:article:${email}:${slug}`,
+        JSON.stringify({ type: "article", slug, session_id: sessionId }),
+        { expirationTtl: ARTICLE_TTL },
+      );
+      return { kind: "article", email, slug };
+    }
+    case "pro":
+    case "premium": {
+      if (!email) return { kind: "error", reason: "email" };
+      await kv.put(
+        `site:rorklab:${email}`,
+        JSON.stringify({ type: planType, session_id: sessionId }),
+        { expirationTtl: planType === "premium" ? PREMIUM_TTL : PRO_TTL },
+      );
+      return { kind: "member", email };
+    }
+    default:
+      return { kind: "error", reason: "unknown_plan" }; // log it, open nothing
+  }
+}
+```
+
+Stripe warns that fulfillment can run several times, even concurrently, for the same session. My first idea was a "done" marker in KV to block the second run. Cloudflare's documentation, however, describes KV as eventually consistent, with changes taking up to 60 seconds or more to appear in other locations, so it cannot serve as a lock. Instead of blocking repeats, **I only write values that come out identical no matter how many times they are written.** That is why the article snippet earlier stores `purchased_at` but the fulfillment function does not.
+
+The webhook receiver looks like this. Signature verification needs the raw body, before anything parses it.
+
+```ts
+// app/api/stripe-webhook/route.ts — the fact of payment arrives here
+import Stripe from "stripe";
+
+export async function POST(request: Request) {
+  const stripe = new Stripe(env.STRIPE_SECRET_KEY);
+  const signature = request.headers.get("stripe-signature");
+  if (!signature) return new Response("missing signature", { status: 400 });
+
+  const payload = await request.text(); // a re-serialised JSON string will not match the signature
+  let event: Stripe.Event;
+  try {
+    // On Workers, use the async variant rather than constructEvent
+    event = await stripe.webhooks.constructEventAsync(payload, signature, env.STRIPE_WEBHOOK_SECRET);
+  } catch {
+    return new Response("invalid signature", { status: 400 });
+  }
+
+  if (
+    event.type === "checkout.session.completed" ||
+    event.type === "checkout.session.async_payment_succeeded"
+  ) {
+    await fulfillCheckout(event.data.object.id, env.PREMIUM_ACCESS); // same function as the landing page
+  }
+  return new Response("ok", { status: 200 });
+}
+```
+
+The landing page now just calls the same `fulfillCheckout` and, based on the result, sends the reader back to the article, shows a thank-you, or shows a pending notice. Appending to the cookie stays on the landing page, because its job is to let this particular device through straight away.
+
+Monthly plans need one more step. Checkout Session metadata does not copy itself onto the Subscription, so when renewal or cancellation events arrive you no longer know which plan they belong to. Write the same `plan_type` into `subscription_data.metadata` at creation.
+
+```ts
+const session = await stripe.checkout.sessions.create({
+  mode,
+  line_items: [{ price: priceId, quantity: 1 }],
+  metadata: { plan_type: planType, ...(articleSlug && { article_slug: articleSlug }) },
+  // Monthly only: give the Subscription its own declaration for later events
+  ...(mode === "subscription" && { subscription_data: { metadata: { plan_type: planType } } }),
+  success_url: `${baseUrl}/api/verify-session?session_id={CHECKOUT_SESSION_ID}&locale=${locale}`,
+  cancel_url: cancelUrl ?? `${baseUrl}/${locale === "en" ? "en/" : ""}support`,
+});
+```
+
+## Working backwards from the symptom
+
+Reports almost always arrive as either "it won't open" or "it opened when it shouldn't". This is the order I actually check things in.
+
+<table>
+<thead>
+<tr><th>Symptom</th><th>Likely cause</th><th>How to confirm</th><th>Fix</th></tr>
+</thead>
+<tbody>
+<tr><td>Someone who only tipped can see members-only pages</td><td>The handler writes membership without reading plan_type, or unknown types fall through to membership</td><td>Run one test-mode tip and check whether a new `site:rorklab:EMAIL` key appears in KV</td><td>Branch on plan_type first; send unknown values to the error path</td></tr>
+<tr><td>Paid, but the article stays closed (intermittently)</td><td>The landing page never loaded and there is no webhook</td><td>In the Stripe Dashboard, check the session is complete and whether a webhook delivery exists</td><td>Call the same fulfillment function from a webhook</td></tr>
+<tr><td>Bank-transfer buyers can read before their payment clears</td><td>Access is granted on `status === "complete"` alone</td><td>Look for entitlements written while the session's `payment_status` is `unpaid`</td><td>Show a pending state for unpaid; fulfill on `async_payment_succeeded`</td></tr>
+<tr><td>Buying a second article closed the first</td><td>The cookie is overwritten instead of appended</td><td>Base64-decode the `article_purchases` cookie and inspect `slugs`</td><td>Read the existing list before adding to it</td></tr>
+<tr><td>Works on one device, not another</td><td>Only the cookie was written, or KV has not propagated yet</td><td>Check for `site:rorklab:article:EMAIL:SLUG` in KV; if it was just written, wait a minute and look again</td><td>Write KV inside the fulfillment function and restore other devices by email</td></tr>
+<tr><td>The webhook keeps returning 400</td><td>The body was parsed before verification, or the signing secret belongs to another endpoint</td><td>Confirm you verify `request.text()` and that the `whsec_` value matches this endpoint</td><td>Pass the raw body to `constructEventAsync`</td></tr>
+</tbody>
+</table>
+
+## Three misunderstandings worth correcting
+
+**"If they reached the success_url, it's safe to fulfill."** Reaching it is not guaranteed. Stripe's docs give the example of a connection dropping right after payment and make webhooks a requirement. Treat the landing page as the fast path, not the reliable one.
+
+**"`status: complete` means paid."** `complete` means the Checkout flow finished. Whether the money arrived is what `payment_status` tells you, and `unpaid` is documented as funds not yet available.
+
+**"Metadata on the Session carries over to the Subscription."** It doesn't. Stripe does not copy metadata to related objects automatically; you pass it to the Subscription through `subscription_data.metadata`. When renewal handlers can't tell which plan they're looking at, this is usually why.
+
 ## What I decided the night the entitlement store went quiet
 
 This is where my instinct was wrong. When the entitlement store was briefly unreachable, my first version read: cannot check, therefore show it.
@@ -228,6 +406,12 @@ One caveat worth writing down: keeping retired IDs means the Set grows forever. 
 
 If you are heading towards usage-based pricing, carrying a declaration matters even more, because a variable unit price makes back-calculating from the amount impossible. I sketched that entry point in [implementing usage-based billing with Stripe Meter](/en/articles/rork-dev/rork-stripe-meter-billing-usage-based-pricing).
 
+## Where you'll get stuck next: renewals and cancellations
+
+At this point "what to open at the moment of purchase" is settled, but monthly plans keep going. Membership held with a 31-day expiry has to be extended on each renewal and simply left to lapse after a cancellation.
+
+With `plan_type` on the Subscription's own metadata, renewal and cancellation events can be recognised as "this is a pro renewal" directly. Without it you end up walking back from the event to the original Checkout Session, and that is exactly where the urge to read the amount comes back. Not letting the declaration stop at the Session turned out to be the fix that mattered most once there were four products.
+
 ## The three checks I run before shipping
 
 Without a written procedure, the step gets skipped on exactly the day a new product ships. These are the three I actually run.
@@ -235,6 +419,8 @@ Without a written procedure, the step gets skipped on exactly the day a new prod
 1. **Pin, in a test, that all four types produce a non-empty `metadata.plan_type`.** Calling `resolvePlanType` four ways and comparing the results is enough.
 2. **Put a real test-mode tip through, then open a members-only page.** Watch it stay closed. I keep this manual because "nothing happens" is a state you can forget to assert and still see green.
 3. **Unbind the entitlement store and open a paid article.** The paywall should appear; if the body renders, the fail-closed path is missing.
+
+On days when I add a product or a payment method, I also forward webhooks locally with `stripe listen` from the Stripe CLI and confirm that running `fulfillCheckout` twice for the same `checkout.session.completed` leaves the KV value unchanged.
 
 The third one needs nothing more than emptying one environment variable locally. Waiting for a real outage is not a plan when you work alone, so I break it on purpose instead.
 
