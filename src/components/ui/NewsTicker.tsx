@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
+    "RN 0.88.2 — React Native 0.88.2 が 12/7 に出ました。RuntimeScheduler のデッドロックや、画面を閉じた後のタッチの不具合が直っています",
     "STEER — Rork の作業中に送る発言を、すぐ反映させるか順番待ちにするか選べるようになりました（12/5・全員に提供）",
-    "RN 0.89 — React Native 0.89 は RC5 まで進みました（12/3）。安定版の前に手元のアプリで動作を確かめておけます",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り24日です。アプリ内 AI 機能の月額を見直しましょう",
-    "PASSWORD — Android で表示中のパスワードにキーボードの候補が出る、という報告がありました。入力欄の設定の見直しが論点です",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り23日です。アプリ内 AI 機能の月額を見直しましょう",
+    "EXPO GO — expo start --go で開発ビルドが見つからない、という報告が出ています。Expo Go と開発ビルドの使い分けが論点です",
     "SDK 27 — 2027年4月から App Store Connect へのアップロードに iOS 27 SDK 以降が必要になります。年明けに準備を",
-    "EXPO 58.1 — Expo の最新は expo@58.1.1（12/2）です。SDK 58 に上げたあとは小さな修正版をこまめに取り込みましょう",
+    "RN 0.89 — React Native 0.89 は RC5（12/3）のままです。安定版の前に手元のアプリで動作を確かめておけます",
   ],
   en: [
+    "RN 0.88.2 — React Native 0.88.2 shipped on 12/7, fixing a RuntimeScheduler deadlock and touches that stuck after a view unmounted",
     "STEER — While Rork is working, you can now choose whether a new message steers the run right away or waits in the queue (12/5, for everyone)",
-    "RN 0.89 — React Native 0.89 has reached RC5 (12/3). A good time to try your app on it before the stable release",
-    "PRICE — Intro pricing for Gemini 3.8, 3.7 and 3.6 Flash ends 12/31, 24 days away. Recheck the monthly cost of in-app AI features",
-    "PASSWORD — A report says Android keyboards offered suggestions for a visible password. The fix is in how the field is set up",
+    "PRICE — Intro pricing for Gemini 3.8, 3.7 and 3.6 Flash ends 12/31, 23 days away. Recheck the monthly cost of in-app AI features",
+    "EXPO GO — A report says expo start --go never finds the development build. The real question is when to use Expo Go versus a dev build",
     "SDK 27 — From April 2027, uploads to App Store Connect need the iOS 27 SDK or later. Plan for it in the new year",
-    "EXPO 58.1 — The latest Expo is expo@58.1.1 (12/2). After moving to SDK 58, keep picking up the small patch releases",
+    "RN 0.89 — React Native 0.89 is still at RC5 (12/3). A good time to try your app on it before the stable release",
   ]
 };
 
