@@ -6,18 +6,18 @@ const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
     "RN 0.88.2 — React Native 0.88.2 が 12/7 に出ました。RuntimeScheduler のデッドロックや、画面を閉じた後のタッチの不具合が直っています",
     "STEER — Rork の作業中に送る発言を、すぐ反映させるか順番待ちにするか選べるようになりました（12/5・全員に提供）",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り23日です。アプリ内 AI 機能の月額を見直しましょう",
-    "EXPO GO — expo start --go で開発ビルドが見つからない、という報告が出ています。Expo Go と開発ビルドの使い分けが論点です",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り22日です。アプリ内 AI 機能の月額を見直しましょう",
+    "LOCAL NET — 開発用のランチャーを含むリリースビルドに、ローカルネットワークの利用目的が残るという報告があります。審査の前に確かめを",
+    "IMAGE — 画像モデル gemini-nano-banana-3 が 12/8 に正式提供。有料枠のみで、アプリ内の画像生成の選択肢が増えました",
     "SDK 27 — 2027年4月から App Store Connect へのアップロードに iOS 27 SDK 以降が必要になります。年明けに準備を",
-    "RN 0.89 — React Native 0.89 は RC5（12/3）のままです。安定版の前に手元のアプリで動作を確かめておけます",
   ],
   en: [
     "RN 0.88.2 — React Native 0.88.2 shipped on 12/7, fixing a RuntimeScheduler deadlock and touches that stuck after a view unmounted",
     "STEER — While Rork is working, you can now choose whether a new message steers the run right away or waits in the queue (12/5, for everyone)",
-    "PRICE — Intro pricing for Gemini 3.8, 3.7 and 3.6 Flash ends 12/31, 23 days away. Recheck the monthly cost of in-app AI features",
-    "EXPO GO — A report says expo start --go never finds the development build. The real question is when to use Expo Go versus a dev build",
+    "PRICE — Intro pricing for Gemini 3.8, 3.7 and 3.6 Flash ends 12/31, 22 days away. Recheck the monthly cost of in-app AI features",
+    "LOCAL NET — A report says release builds that embed the dev launcher keep the local network usage description. Check before you submit for review",
+    "IMAGE — gemini-nano-banana-3 became generally available on 12/8. Paid tier only, giving in-app image features another option",
     "SDK 27 — From April 2027, uploads to App Store Connect need the iOS 27 SDK or later. Plan for it in the new year",
-    "RN 0.89 — React Native 0.89 is still at RC5 (12/3). A good time to try your app on it before the stable release",
   ]
 };
 
