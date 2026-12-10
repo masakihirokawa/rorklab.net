@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "RN 0.89 — React Native 0.89.0 の安定版が 12/9 に出ました。assets-registry の削除など破壊的変更があります",
-    "SEO — Rork に無料の SEO 監査が加わりました（12/9）。Web 付きのプロジェクトで 100点満点の評価と直す候補が出ます",
-    "PRICE — アプリ内で使う Gemini 3.8・3.7・3.6 Flash は 12/31 で導入価格が終わります。残り21日です",
-    "ICLOUD — iCloud にしかない写真が1枚あるだけで、写真の複数選択がすべて失敗する、という報告が出ています",
-    "EXPO — Expo の最新は expo@58.1.2（12/8）。React Native 0.89 への対応時期はまだ確認できていません",
-    "ALT — 「Rork のほかの選択肢」を探す検索が見られます。作りたいものから選ぶのが近道です",
+    "SDK 59 — Expo で SDK 59 の分岐が切られました（12/9）。正式版の配布時期は未確認です。SDK 58 のアプリは告知を待ってからで間に合います",
+    "PRICE — アプリ内で Gemini 3.8・3.7・3.6 Flash を使っているなら、12/31 で導入価格が終わり入出力とも2倍に。残り20日です",
+    "KOTLIN — SDK 58 の Android で Kotlin 2.5.0 のコンパイラ成果物が見つからずビルドが止まる、という報告が出ています",
+    "COMPARE — Rork の代わりを探す検索が続いています。作りたいものが Web 中心かアプリ中心かで選び方が変わります",
+    "IOS27 — 2027年4月から App Store Connect へのアップロードに iOS 27 SDK 以降が必要になります。年明けに Xcode の更新計画を",
+    "PREVIEW — 大きな画像を開く画面は、小さな下絵を先に出すと待ち時間が短く感じられます",
   ],
   en: [
-    "RN 0.89 — React Native 0.89.0 shipped as stable on 12/9, with breaking changes such as the removal of assets-registry",
-    "SEO — Rork added a free SEO audit on 12/9. Projects with a website get a score out of 100 and fixes to apply",
-    "PRICE — If your app uses Gemini 3.8, 3.7 or 3.6 Flash, intro pricing ends 12/31, 21 days away",
-    "ICLOUD — A report says one iCloud-only photo makes the whole multi-photo selection fail in expo-image-picker",
-    "EXPO — Expo's latest is expo@58.1.2 (12/8). When it will support React Native 0.89 is not yet confirmed",
-    "ALT — People are searching for Rork alternatives. Picking by what you want to build is the quickest way to choose",
+    "SDK 59 — Expo cut the SDK 59 branch on 12/9. The stable release date is not confirmed yet, so SDK 58 apps can wait for the announcement",
+    "PRICE — If your app calls Gemini 3.8, 3.7 or 3.6 Flash, intro pricing ends 12/31 and input and output prices double. 20 days left",
+    "KOTLIN — Developers report SDK 58 Android builds failing because the Kotlin 2.5.0 compiler artifacts cannot be found",
+    "COMPARE — Searches for Rork alternatives keep coming in. Whether you are building mostly for the web or for phones changes the right pick",
+    "IOS27 — From April 2027, App Store Connect uploads need the iOS 27 SDK or later. Plan your Xcode update early in the new year",
+    "PREVIEW — On screens that open large images, showing a small placeholder first makes the wait feel shorter",
   ]
 };
 
