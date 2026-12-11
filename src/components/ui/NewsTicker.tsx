@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "SDK 59 — Expo で SDK 59 の分岐が切られました（12/9）。正式版の配布時期は未確認です。SDK 58 のアプリは告知を待ってからで間に合います",
-    "PRICE — アプリ内で Gemini 3.8・3.7・3.6 Flash を使っているなら、12/31 で導入価格が終わり入出力とも2倍に。残り20日です",
-    "KOTLIN — SDK 58 の Android で Kotlin 2.5.0 のコンパイラ成果物が見つからずビルドが止まる、という報告が出ています",
-    "COMPARE — Rork の代わりを探す検索が続いています。作りたいものが Web 中心かアプリ中心かで選び方が変わります",
+    "ASTRA — Rork に GPT-6.3 Astra が入りました（12/11）。1通あたり GPT-6.2 Sol の約4倍のクレジットを使います",
+    "SDK 59 — expo@59.0.0 は npm の next タグで、latest は 58.1.2 のままです。SDK 58 のアプリは正式な告知を待ってからで間に合います",
+    "PRICE — アプリ内で Gemini 3.8・3.7・3.6 Flash を使っているなら、12/31 で導入価格が終わり入出力とも2倍に。残り19日です",
+    "FILE — iOS で File.move の上書きを使うと、移動の前に移動先が消える、という報告が出ています",
+    "RELEASE — 初めての公開日は、開発者登録と審査の待ち時間から逆算すると無理なく決められます",
     "IOS27 — 2027年4月から App Store Connect へのアップロードに iOS 27 SDK 以降が必要になります。年明けに Xcode の更新計画を",
-    "PREVIEW — 大きな画像を開く画面は、小さな下絵を先に出すと待ち時間が短く感じられます",
   ],
   en: [
-    "SDK 59 — Expo cut the SDK 59 branch on 12/9. The stable release date is not confirmed yet, so SDK 58 apps can wait for the announcement",
-    "PRICE — If your app calls Gemini 3.8, 3.7 or 3.6 Flash, intro pricing ends 12/31 and input and output prices double. 20 days left",
-    "KOTLIN — Developers report SDK 58 Android builds failing because the Kotlin 2.5.0 compiler artifacts cannot be found",
-    "COMPARE — Searches for Rork alternatives keep coming in. Whether you are building mostly for the web or for phones changes the right pick",
+    "ASTRA — Rork added GPT-6.3 Astra on 12/11. Each message uses about 4 times the credits of GPT-6.2 Sol",
+    "SDK 59 — expo@59.0.0 sits on the npm next tag while latest is still 58.1.2. SDK 58 apps can wait for the official announcement",
+    "PRICE — If your app calls Gemini 3.8, 3.7 or 3.6 Flash, intro pricing ends 12/31 and input and output prices double. 19 days left",
+    "FILE — Developers report that File.move with overwrite on iOS deletes the destination before the move happens",
+    "RELEASE — Plan your first launch date backward from developer enrollment and review wait times",
     "IOS27 — From April 2027, App Store Connect uploads need the iOS 27 SDK or later. Plan your Xcode update early in the new year",
-    "PREVIEW — On screens that open large images, showing a small placeholder first makes the wait feel shorter",
   ]
 };
 
