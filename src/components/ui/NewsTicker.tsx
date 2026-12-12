@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "ASTRA — Rork に GPT-6.3 Astra が入りました（12/11）。1通あたり GPT-6.2 Sol の約4倍のクレジットを使います",
-    "SDK 59 — expo@59.0.0 は npm の next タグで、latest は 58.1.2 のままです。SDK 58 のアプリは正式な告知を待ってからで間に合います",
-    "PRICE — アプリ内で Gemini 3.8・3.7・3.6 Flash を使っているなら、12/31 で導入価格が終わり入出力とも2倍に。残り19日です",
-    "FILE — iOS で File.move の上書きを使うと、移動の前に移動先が消える、という報告が出ています",
-    "RELEASE — 初めての公開日は、開発者登録と審査の待ち時間から逆算すると無理なく決められます",
-    "IOS27 — 2027年4月から App Store Connect へのアップロードに iOS 27 SDK 以降が必要になります。年明けに Xcode の更新計画を",
+    "EXPO — Expo の latest は 58.1.3（12/12）、SDK 59 は next タグの 59.0.1 です",
+    "SHOTS — Rork が作業中に見たスクリーンショットを、要約行で最大4枚まで確かめられるようになりました",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り18日、アプリ内 AI 機能の月額を見直しを",
+    "LINK — 起動直後に開いた深いリンクが iOS で無視されることがある、という報告が出ています",
+    "EXPORT — プランを見直す前に、プロジェクトのエクスポートを済ませておくと安心です",
+    "SWIFT — Swift Student Challenge 2027 は 2/8〜2/28 に応募を受け付けます",
   ],
   en: [
-    "ASTRA — Rork added GPT-6.3 Astra on 12/11. Each message uses about 4 times the credits of GPT-6.2 Sol",
-    "SDK 59 — expo@59.0.0 sits on the npm next tag while latest is still 58.1.2. SDK 58 apps can wait for the official announcement",
-    "PRICE — If your app calls Gemini 3.8, 3.7 or 3.6 Flash, intro pricing ends 12/31 and input and output prices double. 19 days left",
-    "FILE — Developers report that File.move with overwrite on iOS deletes the destination before the move happens",
-    "RELEASE — Plan your first launch date backward from developer enrollment and review wait times",
-    "IOS27 — From April 2027, App Store Connect uploads need the iOS 27 SDK or later. Plan your Xcode update early in the new year",
+    "EXPO — Expo latest is 58.1.3 (12/12); SDK 59 is on the next tag as 59.0.1",
+    "SHOTS — Rork now shows up to four thumbnails of the screenshots it looked at on the action summary line",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 18 days left to recheck in-app AI costs",
+    "LINK — Developers report iOS deep links opened during startup being dropped",
+    "EXPORT — Before changing your plan, export your projects first",
+    "SWIFT — The Swift Student Challenge 2027 is open for submissions 2/8–2/28",
   ]
 };
 
