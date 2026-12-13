@@ -4,19 +4,19 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "EXPO — Expo の latest は 58.1.3（12/12）、SDK 59 は next タグの 59.0.1 です",
-    "SHOTS — Rork が作業中に見たスクリーンショットを、要約行で最大4枚まで確かめられるようになりました",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り18日、アプリ内 AI 機能の月額を見直しを",
-    "LINK — 起動直後に開いた深いリンクが iOS で無視されることがある、という報告が出ています",
-    "EXPORT — プランを見直す前に、プロジェクトのエクスポートを済ませておくと安心です",
+    "ASTRA — Rork に GPT-6.3 Astra（1M コンテキスト）が加わりました。1回あたり GPT-6.2 Sol の約4倍のクレジットです",
+    "SEO — サイトのあるプロジェクトで、無料の SEO 監査を More > SEO から走らせられます",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り17日、アプリ内 AI 機能の月額を見直しを",
+    "FOCUS — expo-router 58.1 から、保護された画面に戻ると useFocusEffect が走らない、という報告が出ています",
+    "SDK — SDK の更新は、受け入れる日と見送る日を先に決めておくと年末も慌てません",
     "SWIFT — Swift Student Challenge 2027 は 2/8〜2/28 に応募を受け付けます",
   ],
   en: [
-    "EXPO — Expo latest is 58.1.3 (12/12); SDK 59 is on the next tag as 59.0.1",
-    "SHOTS — Rork now shows up to four thumbnails of the screenshots it looked at on the action summary line",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 18 days left to recheck in-app AI costs",
-    "LINK — Developers report iOS deep links opened during startup being dropped",
-    "EXPORT — Before changing your plan, export your projects first",
+    "ASTRA — Rork adds GPT-6.3 Astra with a 1M context. Each message costs about 4x the credits of GPT-6.2 Sol",
+    "SEO — Projects with a website can now run a free SEO audit from More > SEO",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 17 days left to recheck in-app AI costs",
+    "FOCUS — Developers report useFocusEffect not firing on protected-route fallback screens since expo-router 58.1",
+    "SDK — Decide in advance when you take an SDK upgrade and when you skip one, and year-end gets calmer",
     "SWIFT — The Swift Student Challenge 2027 is open for submissions 2/8–2/28",
   ]
 };
