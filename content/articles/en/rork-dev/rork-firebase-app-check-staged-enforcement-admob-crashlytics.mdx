@@ -1,52 +1,72 @@
 ---
-title: "Rolling Out Firebase App Check in Rork Without Breaking AdMob or Crashlytics"
+title: "Rolling Out Firebase App Check in Rork — Keep Realtime Database Alive and Let Crashlytics Watch"
 slug: "rork-firebase-app-check-staged-enforcement-admob-crashlytics"
 category: "rork-dev"
 level: "advanced"
 premium: true
 date: "2026-05-19T15:00"
+updated: "2026-12-13T19:47"
 author: "Rork Lab"
-description: "A practical, staged rollout for Firebase App Check in Rork apps that keeps Crashlytics reporting, Realtime Database listeners, and AdMob payouts intact — written from running AdMob-funded indie apps in production."
+description: "A staged Firebase App Check rollout for Rork apps: first separate the products App Check can enforce from those it cannot (Crashlytics and Remote Config are not covered), then enable App Attest and Play Integrity in two layers with a rollback plan that knows which switch works how fast."
 tags: ["Firebase", "App Check", "AdMob", "Crashlytics", "Rork", "Production"]
 highlights:
-  - "A four-stage rollout (0% / 10% / 50% / 100%) driven by Remote Config that lets you compare crash-free sessions between enforced and non-enforced cohorts before flipping the whole base"
-  - "Three concrete failure modes where App Check silently killed Crashlytics and Realtime Database traffic in a live AdMob app, plus how to detect each one within a day"
-  - "An emergency rollback design using a single `appCheckEmergencyDisable` Remote Config flag and a Cloud Functions bypass route that brings production back in roughly three minutes"
+  - "Split the products App Check can enforce from those it cannot, using the official support table, so Crashlytics becomes your observer rather than a casualty"
+  - "Roll out in two layers: callable Cloud Functions by code at 10% and 50%, then Realtime Database and friends one product at a time in the console"
+  - "Plan rollback knowing that console enforcement can take up to 15 minutes and that a Remote Config flag cannot undo it"
 ---
 
-One Monday morning, my Crashlytics dashboard went almost completely quiet. For a few seconds I was happy — crash-free sessions had jumped to 99.97%. Then it sank in. Crashes were not down. Reports were not arriving. The night before, I had flipped Firebase App Check from "unenforced" to "enforced" on both Realtime Database and Crashlytics, and a chunk of my legitimate traffic was being rejected silently.
+One Monday morning, the concurrent-connections graph for Realtime Database had sunk to about half of the previous week. I opened Crashlytics and found no new crashes at all. I nearly closed it as "nothing wrong." It took a review saying "my favorites disappeared" to remind me that a stalled sync does not crash an app. The night before, I had switched Firebase App Check enforcement for Realtime Database from unenforced to enforced.
 
-App Check is well documented and the official setup guides are clear enough. What they tend not to dwell on is how easy it is to take a production app down by toggling a single switch from a console UI. As an indie developer whose apps are funded by ads, App Check is still the one piece of Firebase infrastructure that makes me nervous every time I roll it out. So this is the design I now use for Rork apps, written from the side of someone who has already taken the blast.
+App Check is well documented, and the steps are all written down. What actually scares me when adding it to a Rork app after the fact is how simple the design is: one button, and unverified traffic stops in production. I run ad-funded indie apps, and a staged App Check rollout still makes me tense every time. Having stalled sync for a night, I want to leave behind a design you can reuse as is. Everything here was checked against Firebase's official documentation as of December 2026.
+
+## First, separate what App Check can enforce from what it cannot
+
+When I first wrote this article, I built the order on the assumption that Crashlytics and Remote Config could be stopped by App Check. Rereading the official support table, I found that was wrong. Here is the correction up front.
+
+<table>
+<thead>
+<tr><th>Group</th><th>Products (official support table, December 2026)</th><th>What enforcement does</th></tr>
+</thead>
+<tbody>
+<tr><td>Enforced in the console</td><td>Realtime Database / Cloud Firestore / Cloud Storage / Authentication (preview) / SQL Connect / Firebase AI Logic, among others</td><td>Unverified requests are rejected server-side</td></tr>
+<tr><td>Enforced in code</td><td>Cloud Functions (callable only)</td><td><code>enforceAppCheck</code>, or your own check inside the function</td></tr>
+<tr><td>Not covered</td><td>Crashlytics / Remote Config / Analytics / AdMob</td><td>Their traffic is unaffected by App Check enforcement</td></tr>
+</tbody>
+</table>
+
+**Keep what can break apart from what watches.** Crashlytics and Analytics keep running while you roll enforcement out, so I stopped treating them as things to protect and started treating them as a vantage point for seeing enforcement's effects from outside. On that Monday, Crashlytics was quiet because it was working — and the quiet itself was telling me that sync failures do not show up as crashes.
+
+The docs also say enforcement can take up to 15 minutes to take effect after you enable it. Checking a minute later and concluding "nothing changed" is too early.
 
 ## Why "instant enforce" is a bad default in production
 
-App Check verifies that a request to a Firebase backend came from a legitimate build of your app. iOS uses DeviceCheck or App Attest, Android uses Play Integrity, and your server-side enforcement decides whether unverified requests should be rejected with a 401. The conceptual model is clean: enforce attestation, drop spoofed traffic, sleep well.
+App Check verifies that requests to your Firebase backend come from your real app — App Attest or DeviceCheck on iOS, Play Integrity on Android. Once enforced, requests that fail verification are rejected server-side.
 
-The problem is that "unverified" is a much broader bucket than "spoofed." In practice, it also catches:
+The trouble is that failed verifications are not only abuse. Your own legitimate requests end up in there too. I have hit all three of these in production:
 
-1. App Attest assertions in the first few seconds of a freshly installed device, before the attestation key has been provisioned.
-2. Debug or TestFlight builds where the Debug Provider was never wired up.
-3. Internal QA sessions running on iOS Simulator or Android Emulator.
+1. Launch sequences on devices where App Attest is not ready yet (the first seconds after install)
+2. Debug or TestFlight builds where the debug provider was never configured
+3. Requests from iOS simulators or Android emulators during my own checks
 
-When App Check enforcement is on, every one of those is rejected. Crashlytics simply stops receiving reports. Realtime Database listeners fail to attach. Remote Config falls back to defaults forever. None of this is visible in your app logs — only in the Firebase console, on a screen you are not looking at unless you already know to.
+Blocked, Realtime Database listeners never attach, Firestore and Storage reads and writes fail, and callable Cloud Functions throw at the caller. None of these is a crash. Rejections are only visible server-side, so watching your app's logs will not catch them.
 
-So the rule I run by is: do not enable App Check enforcement in production without (a) a staged rollout controlled from the client and (b) a single Remote Config flag that lets you turn it all off in the next fetch interval.
+When I ship App Check, I assume those silent stalls will spread first, and I build the staged rollout and the rollback path together.
 
 ## Three preconditions before touching enforcement in Rork
 
-Rork projects sit on top of Expo plus the React Native Firebase JS SDK, which means App Check has to be initialized through both layers. Before I let myself touch the Firebase console enforcement toggle, I check three things.
+I check three things before enforcing anything.
 
-First, the `@react-native-firebase/app-check` package is on v18 or newer. v17 had an irritating intermittent initialization issue on iOS where the AppAttest provider would silently fail to obtain its first token, which left the app permanently in an "unverified" state on cold start.
+First, keep `@react-native-firebase/app-check` on the same version as `@react-native-firebase/app`. React Native Firebase assumes its packages move together; if one lags, initialization stops lining up.
 
-Second, after `expo prebuild`, the iOS `AppDelegate.swift` calls the App Check provider factory *before* `Firebase.configure()`. The order matters. If `Firebase.configure()` runs first, the App Check internal listener that fires on the initial token fetch can be missed and you end up unverified until the next backoff.
+Second, after prebuild, make sure the App Check module is prepared on the iOS native side before Firebase is configured. React Native Firebase's documentation asks you to set up the App Check module in `AppDelegate` before configuring Firebase. Reverse the order and the first token fetch does not start properly.
 
-Third, on Android the Play Integrity API is actually marked "in use" on the Play Console side. Picking Play Integrity in the Firebase console is necessary but not sufficient. Without the Play Console flag, the device will fall through to the unverified branch every time.
+Third, on Android with Play Integrity, make sure the Play Integrity API is available on the Play Console side. Choosing the provider in the Firebase console is not enough.
 
-If any of those is wrong, no amount of rollback at the Firebase console level will resolve the symptoms, which is why I keep this as a hard preflight checklist.
+Skip these and push enforcement anyway, and rolling back may not clear the symptoms. I keep them as a checklist and reread it every time.
 
-## Initializing DeviceCheck and Play Integrity from a Rork app
+## Initializing App Attest and Play Integrity from a Rork app
 
-Here is the minimum I drop into a Rork project right after `expo prebuild`. It lives at the JS entry point, runs immediately after Firebase initialization, and never blocks app startup if it fails.
+Here is the minimal setup with `@react-native-firebase/app-check` in a Rork-generated project. Nothing goes in SwiftUI; you call it from the JS entry point right after Firebase initializes.
 
 ```ts
 // app/_layout.tsx, very early in the boot
@@ -84,17 +104,17 @@ initAppCheck().catch((e) => {
 });
 ```
 
-The `.catch` instead of an `await` inside the boot path is deliberate. The worst experience an indie app can ship is a splash screen that freezes during App Check initialization. After a couple of incidents in production, the rule that settled in was: if App Check init fails, continue silently, and let Remote Config decide whether the rest of the app switches into a degraded mode.
+I use `.catch` rather than awaiting it deliberately: whatever happens during App Check initialization must not stop the app from starting. Freezing on the splash screen because App Check failed is one of the outcomes I most want to avoid.
 
-Debug tokens go in via environment variables, registered both in EAS Secrets and GitHub Actions, so they are injected at build time only. This is the cheapest way to prevent a forgotten debug provider from shipping into a production binary.
+One caution about the debug token. Environment variables starting with `EXPO_PUBLIC_` are inlined into the JavaScript bundle as strings at build time. If that variable is present in your production profile, anyone can pull the debug token out of the bundle and App Check stops meaning anything. I keep it only in the development and preview environments in EAS, never in production, and grep the production bundle for the token string before each release.
 
 ## Absorbing the first few seconds after install
 
-On iOS, the App Attest attestation key is generated on the device the first time a freshly installed app launches. Until that generation completes, `getToken()` keeps failing. `isTokenAutoRefreshEnabled: true` does not save you here, because the retry cadence is left to the SDK's own backoff — so if your boot path attaches a Realtime Database listener before the first token exists, that particular connection is rejected with a 401.
+App Attest keys are prepared on the first launch after a fresh install. Until that finishes, `getToken()` can keep failing. Even with `isTokenAutoRefreshEnabled: true`, retries follow the SDK's own backoff, so if code that attaches a Realtime Database listener runs first, that first connection gets rejected.
 
-What makes this failure mode nasty is that it only affects newly installed devices. It never reproduces on your own phone, because your device already holds a provisioned attestation key. The bug ships invisibly, and the only sessions that quietly go missing are the ones from users opening your app for the very first time.
+What makes it nasty is that it only happens to fresh installs. You cannot reproduce it on your own device, because any device that has launched the app once still has its key. It ships unseen and quietly takes out only the first sessions of new users — that is half of why enforcement scares me.
 
-The fix is a small gate in front of Firebase-dependent initialization — one that refuses to wait forever and falls through to a degraded mode instead.
+The fix is a gate in front of Firebase-dependent initialization. It never waits forever; if no token arrives, the app moves on in degraded mode.
 
 ```ts
 // lib/appCheckGate.ts
@@ -122,40 +142,45 @@ export async function waitForAppCheckToken(): Promise<string | null> {
 }
 ```
 
-`forceRefresh` stays `false` on purpose. From the second launch onward the cached token comes back immediately, so the gate costs nothing. Setting it to `true` would tax every launch for every user with a network round trip, just to solve a problem that only exists on first install.
+`forceRefresh` is `false` so that later launches reuse the cached token with zero wait. Setting it to `true` would add a network round trip to every launch for every user, just to solve a first-install problem.
 
-The 4-second ceiling is derived from how long a splash screen can reasonably stay up, not from any property of App Attest. Tune it to your own startup experience — but keep the invariant that the gate always exits before the user starts wondering whether the app is stuck.
+The 4-second cap comes from how long a splash screen can reasonably stay up. Tune it per app, but keep the rule that the gate always lets go before users feel kept waiting.
 
-Decide up front what degraded mode actually does:
+Decide in advance what degraded mode means:
 
 <table>
 <thead>
-<tr><th>Feature</th><th>Normal mode</th><th>Degraded mode</th></tr>
+<tr><th>Feature</th><th>Normal</th><th>Degraded</th></tr>
 </thead>
 <tbody>
-<tr><td>Realtime Database</td><td>Attach listeners at boot</td><td>Render from local cache, connect once a token arrives</td></tr>
-<tr><td>Crashlytics</td><td>Report normally</td><td>Keep reporting, but treat delivery as unconfirmed on the monitoring side</td></tr>
-<tr><td>Remote Config</td><td><code>fetchAndActivate</code></td><td>Boot from the last activated values, re-fetch after the token arrives</td></tr>
+<tr><td>Realtime Database</td><td>Attach listeners at launch</td><td>Render from local cache, connect once a token arrives</td></tr>
+<tr><td>Cloud Storage images</td><td>Load directly</td><td>Show placeholders, reload once a token arrives</td></tr>
+<tr><td>Callable Cloud Functions</td><td>Call directly</td><td>Queue the action, send once a token arrives</td></tr>
+<tr><td>Crashlytics / Remote Config</td><td>As is</td><td>As is (not covered by App Check)</td></tr>
 </tbody>
 </table>
 
-The part people forget is the reconnect. Even after `waitForAppCheckToken()` returns `null`, retry `appCheck().getToken(false)` once in the background and re-attach the Realtime Database connection if it succeeds. Before I added that retry, first-install users had to kill and reopen the app before anything synced. It is a small slice of the userbase — and it is precisely the slice forming its first impression of the product.
+Do not forget to reconnect when the token arrives late. After `waitForAppCheckToken()` returns `null`, retry `appCheck().getToken(false)` once in the background, and on success re-establish the Realtime Database connection. Before I added that, fresh installs stayed unsynced until the user killed and reopened the app. It is a small share of users, but for them it is the whole first impression.
 
-## A four-stage rollout driven by Remote Config
+## Roll out in two layers
 
-Firebase App Check enforcement is binary on the server side: unenforced or enforced. The way I get a staged rollout is by adding a percentage gate on the client side using Remote Config, then flipping the server enforcement only after the client cohort is fully in.
+My first version described using a Remote Config percentage to "enforce Realtime Database for 10% of users." That cannot work. Enforcement for Realtime Database and Firestore is a binary console setting, unenforced or enforced, with no per-user split. These days I roll out in two layers.
 
-The four stages I run through:
+**Layer one: what code can slice (callable Cloud Functions and the client gate).** The function keeps `enforceAppCheck` at `false` and, inside, rejects only users in the target bucket when `request.app` is missing. The client uses the same bucket to turn on its degraded-mode gate.
 
-Stage 0 — `appCheckMode = "monitor"`. Clients fetch and send App Check tokens. The server side is still unenforced. The goal is one full week of looking at the Firebase console's "Request metrics" panel to see what percentage of your own legitimate traffic is showing up as unverified.
+**Layer two: what only the console can switch (Realtime Database, Firestore, Storage and so on).** Once layer one shows the unverified share has dropped far enough, enforce these one product at a time.
 
-Stage 1 — `appCheckMode = "enforce"` plus `appCheckRolloutPercent = 10`. Clients hash their user id and only the bottom 10% of buckets actually route Crashlytics and Realtime Database through the App Check path. The rest of the userbase is unchanged.
+The stages:
 
-Stage 2 — `appCheckRolloutPercent = 50`. At this point you can compare crash-free sessions, Crashlytics report volume, and Realtime Database event throughput between the enforced and non-enforced halves. If anything diverges, the enforcement path is rejecting legitimate traffic.
+Stage 0 — `appCheckMode = "monitor"`. Clients fetch and send tokens; nothing is enforced. Watch App Check's metrics in the Firebase console for a week to see how much of your legitimate traffic is unverified.
 
-Stage 3 — `appCheckRolloutPercent = 100`. Then, and only then, flip the Firebase console enforcement to "enforced."
+Stage 1 — `appCheckMode = "enforce"`, `appCheckRolloutPercent = 10`. Apply layer one to 10% of users.
 
-The bucketing on the client looks like this. A stable hash of the user id keeps individual users on the same side of the rollout boundary as you raise the percentage, which is essential for valid A/B observation.
+Stage 2 — raise the percentage to 50. Compare Crashlytics crash-free rates and Analytics session counts between the enforced and non-enforced buckets. Both products are outside App Check, so they arrive from both buckets under the same conditions. If they diverge, legitimate requests are being dropped.
+
+Stage 3 — take layer one to 100%, then enforce layer two in the console, one product at a time.
+
+This is how the client decides its bucket:
 
 ```ts
 import remoteConfig from '@react-native-firebase/remote-config';
@@ -176,33 +201,40 @@ export function isAppCheckEnforced(): boolean {
 }
 ```
 
-I reach for the same hash-bucket primitive for every ad-related rollout I run. It is the cheapest stable bucketing I have found that does not require any server-side state. The literal `'anonymous'` fallback keeps signed-out users in a deterministic bucket; whether to include them at all is governed by a separate Remote Config flag, because some apps want anonymous traffic excluded from sensitive enforcement during the rollout window.
+Hash bucketing is the approach that has let me down least, from years of writing similar code to split ad delivery. As long as a user's uid does not change, they never flip across the rollout boundary, which keeps observations stable. Compute the same bucket from the same uid in Cloud Functions and client and server never disagree.
 
-## The order in which you enforce Firebase products matters
+## The order for enforcing layer two
 
-Among the Firebase products you can put behind App Check, two of them — Crashlytics and Realtime Database — are by far the most dangerous to enforce first, because their failure mode is invisible. The order I recommend is:
+I order layer two by how visible a failure would be.
 
-Authentication and Cloud Functions go first. Failures here surface as user-facing errors and in server logs almost immediately, which gives you a fast feedback loop.
+Cloud Storage goes first. In an image-heavy app a break hurts, but "images do not load" is visible, so you find it fast — an ironic advantage. Firestore comes next, and Realtime Database last. Realtime Database failures are listeners silently not attaching; as on that Monday, almost nothing happens on screen. Authentication enforcement is still in preview as of December 2026, so I leave it off in production.
 
-Cloud Storage goes second. For image-heavy apps the visible impact is large, but precisely because it is visible — broken thumbnails — you discover the problem quickly.
+After each step I check the unverified share for that product in App Check's metrics, and for at least a day compare Realtime Database concurrent connections and Crashlytics session counts against the day before. If connections alone drop sharply, something is broken.
 
-Realtime Database and Crashlytics go last. These are the silent ones. When Realtime Database stops accepting listeners, your UI may look perfectly normal but stop updating live. When Crashlytics stops accepting reports, your crash-free number actually looks better than it is.
+## Rolling back: which switch works where, and how fast
 
-Before flipping enforcement on the last two, I let monitor mode run until the Firebase "App Check → Request metrics" panel shows the unverified rate below 1% of your own legitimate traffic. Then I move through the percentage rollout one notch per day, comparing Crashlytics report arrival counts to the previous day. If reports drop more than 20% day over day with no change in active sessions, I treat that as a positive signal that something legitimate is being rejected, and roll back.
+Rollback is all about speed, but how fast it works depends on what you flip. I once toggled the wrong flag repeatedly, wondering why nothing improved.
 
-## A three-minute rollback path with a single flag
+<table>
+<thead>
+<tr><th>What you flip</th><th>What it covers</th><th>How soon it works</th></tr>
+</thead>
+<tbody>
+<tr><td>Remote Config <code>appCheckEmergencyDisable</code></td><td>The client gate and layer-one checks in functions</td><td>At the next fetch (depends on your fetch interval)</td></tr>
+<tr><td>Cloud Functions environment variable</td><td>Callable functions</td><td>Once the redeploy finishes</td></tr>
+<tr><td>Console enforcement back to unenforced</td><td>Realtime Database, Firestore, Storage and others</td><td>Not necessarily instant; the docs say enabling can take up to 15 minutes</td></tr>
+</tbody>
+</table>
 
-If something does break, rolling back at the Firebase console takes a few minutes to propagate. Rolling back via a client-side Remote Config flag is much faster because clients can fetch and apply it on their next interval, which in my apps I keep at 60 seconds during incidents.
+**A Remote Config flag cannot rescue a product you enforced in the console.** Realtime Database rejects on the server, so dropping App Check on the client changes nothing. If layer two breaks, undo it in the console first.
 
-The three flags I always keep ready:
+The Remote Config flags I keep for rollback:
 
-- `appCheckMode` — one of `off`, `monitor`, `enforce`.
-- `appCheckRolloutPercent` — integer 0 through 100.
-- `appCheckEmergencyDisable` — boolean. When true, ignore the other flags and bypass App Check entirely.
+- `appCheckMode` — `off` / `monitor` / `enforce`
+- `appCheckRolloutPercent` — integer 0–100
+- `appCheckEmergencyDisable` — when `true`, layer-one checks stop and the gate lets everything through
 
-In an emergency, set `appCheckEmergencyDisable = true` first. That flag is wired into the gating function so that within the next Remote Config fetch interval, every active client stops routing requests through the App Check verification path. Then return the Firebase console to "unenforced," and as a belt-and-braces measure, enable a 24-hour bypass route in Cloud Functions that accepts requests without a valid App Check header.
-
-The Cloud Functions side of that looks like this. Most of the year `APP_CHECK_EMERGENCY_BYPASS` is `false`, and the bypass branch is dead code. Having it pre-wired turns a midnight outage from "scary judgement call" into "set one env var and redeploy."
+On the Cloud Functions side, keeping a path that continues without failing on verification makes late-night decisions much faster:
 
 ```ts
 // functions/src/utils/appCheck.ts
@@ -225,40 +257,40 @@ export async function verifyAppCheckOrFallback(req: Request) {
 }
 ```
 
-`gcloud functions deploy --set-env-vars APP_CHECK_EMERGENCY_BYPASS=true` and you are back in production while you investigate. The difference between having and not having this rail is, in my experience, the difference between a 30-minute incident and a 3-hour one.
+`APP_CHECK_EMERGENCY_BYPASS` is a Cloud Functions environment variable that I override and redeploy only in an emergency. It normally stays `false`, but whether this rail exists makes a large difference to recovery time when sync stalls at night.
 
-## What App Check actually does to AdMob revenue
+## What App Check has to do with AdMob
 
-This question comes up constantly in indie developer Discords. Some measurements from my own catalogue, which I think travel reasonably well to other AdMob-funded indie apps.
+"What happens to AdMob revenue if I add App Check?" comes up often in indie developer communities.
 
-Across the four titles where I can measure eCPM cleanly, enforcing App Check did not move eCPM in either direction in a way I could distinguish from normal weekly noise. AdMob's invalid traffic filtering and click-quality systems appear to operate independently of App Check. What I did see, gradually over the following month, was a small decline in the "invalid traffic" share reported by AdMob — possibly because the denominator shrank, possibly because the AdMob trust score moved. Either way, payout stability got measurably better.
+First, the AdMob SDK and its ad requests are outside App Check. Enforcing App Check does not move fill rate or eCPM directly, and in my apps I saw no noticeable eCPM change before and after. You can set aside the worry that ads stop serving.
 
-In the opposite direction, the AdMob SDK itself does not consume App Check, so enforcing Realtime Database or Crashlytics does not change AdMob fill rates. A common misconception is that App Check will somehow stop AdMob from serving ads — that is not how it works. AdMob behavior is essentially orthogonal to App Check enforcement.
+The opposite hope — that App Check reduces AdMob invalid traffic — is one I could not find support for. AdMob judges invalid traffic with its own systems, and I could not confirm anywhere official that it uses App Check results.
 
-The practical recommendation, from someone whose entire indie business runs on AdMob, is that the more central AdMob is to your revenue, the sooner you want App Check in. Combined with Play Integrity, it reduces the chance of policy-violation reports and stabilizes payouts in a way that compounds over months.
+There are indirect links, though. If your ad-placement flags come from Realtime Database, enforcing it and dropping connections sends those flags back to defaults and changes how ads appear. If you record rewarded-ad grants through a callable function, checking App Check there stops inflated grants from anything other than your real app. For ad-funded apps, I think the value of App Check lies less in the ads themselves than in protecting the backend around them.
 
 ## Where each rejection shows up — and where it doesn't
 
-Staging the rollout only helps if you know where to look for rejections. The awkward part is that App Check rejections surface in a different place for each Firebase product — and for one of them, nowhere at all. Here is what I found by checking them one at a time against my own apps.
+Staging is not enough if you do not know where rejections are visible; you end up relying on gut feeling the next morning. The awkward part is that each product reports in a different place.
 
 <table>
 <thead>
-<tr><th>Product</th><th>Where the rejection is recorded</th><th>How it looks in the app</th><th>Realistic time to notice</th></tr>
+<tr><th>Product</th><th>Where rejections are visible</th><th>What the app sees</th><th>How long until you notice</th></tr>
 </thead>
 <tbody>
-<tr><td>Cloud Functions</td><td>Cloud Logging (invocation logs)</td><td>Caller receives an error</td><td>Minutes</td></tr>
-<tr><td>Cloud Storage</td><td>Cloud Logging</td><td>Images fail to load</td><td>Minutes</td></tr>
-<tr><td>Realtime Database</td><td>Drop in concurrent connections</td><td>Listeners simply never attach</td><td>Half a day to a day</td></tr>
-<tr><td>Remote Config</td><td>Unverified request count in the App Check console</td><td>App keeps running on cached values</td><td>Over a day</td></tr>
-<tr><td>Crashlytics</td><td>Nowhere — the send fails client-side</td><td>Reports stop arriving</td><td>You may never notice</td></tr>
+<tr><td>Cloud Functions (callable)</td><td>Cloud Logging (invocation logs)</td><td>Caller gets an exception</td><td>Minutes</td></tr>
+<tr><td>Cloud Storage</td><td>App Check metrics</td><td>Images do not load</td><td>Minutes</td></tr>
+<tr><td>Cloud Firestore</td><td>App Check metrics</td><td>Reads and writes error</td><td>Hours</td></tr>
+<tr><td>Realtime Database</td><td>App Check metrics, plus a drop in concurrent connections</td><td>Listeners simply do not attach</td><td>Half a day to a day</td></tr>
+<tr><td>Crashlytics / Remote Config / Analytics</td><td>Not covered (no rejections)</td><td>Keeps working</td><td>— which is why they make good vantage points</td></tr>
 </tbody>
 </table>
 
-The bottom two rows cannot be caught by hunting for rejection logs. That Monday morning I described at the top was exactly this: I was looking for something that had failed, and the place I was looking had itself gone quiet.
+The Realtime Database row is hard to catch by hunting for rejection logs. That Monday I was looking for errors, and the app had almost none to show.
 
-**You cannot count rejections. You can only count arrivals.** For as long as I had that backwards, none of my alerts ever fired.
+**Rejections are hard to count; arrivals are easy.** As long as I had that backwards, my monitoring never fired once.
 
-So alongside the real request paths, I keep one callable whose whole job is to report the verification result instead of acting on it. Leave `enforceAppCheck` as `false` on that one function and log whether `request.app` was populated — the outcome lands in your logs as data rather than as a failure.
+So, separately from real work, I keep one call that returns the verification result instead of failing on it. With `enforceAppCheck` left at `false`, logging whether `request.app` is populated turns verification success into data rather than an error.
 
 ```ts
 // functions/src/appCheckHeartbeat.ts
@@ -280,7 +312,7 @@ export const appCheckHeartbeat = onCall(
 );
 ```
 
-The client calls it once per session and swallows the result. Failure to arrive is the signal, so nothing here may throw.
+The client calls it once per session and swallows the result. Not arriving is exactly what we are observing, so never throw here.
 
 ```ts
 // lib/appCheckHeartbeat.ts
@@ -305,7 +337,7 @@ export async function sendAppCheckHeartbeat() {
 }
 ```
 
-In the morning, this is the only query I run. Unverified sessions come back broken down by app version.
+The next morning, this is the only query I run. Unverified sessions come out split by app version.
 
 ```bash
 gcloud logging read \
@@ -315,22 +347,32 @@ gcloud logging read \
   | sort | uniq -c | sort -rn
 ```
 
-If old build numbers sit at the top of that list, the cause is not your enforcement — it is those versions still being out in the wild. If the newest build is at the top, suspect a forgotten debug provider or the first-launch attestation window instead. The App Check console cannot split unverified requests by app version, and this heartbeat log has been the only practical way I have found to do it.
+If old build numbers top the list, the cause is not enforcement but those versions still being in the wild. If the newest build tops it, suspect the debug provider or the first-launch window. App Check's metrics cannot split by version, so this heartbeat log was effectively my only way to do it.
 
-The cost is honest enough: one extra callable per session. I run it for everyone during the two weeks of a rollout, then dial it down to about 10% with a Remote Config percentage once things settle. Every real request path stays at `enforceAppCheck: true`. This single function is the only thing I loosen.
+The cost: one extra callable per session. I run it for everyone during the two weeks of rollout, then drop it to 10% via Remote Config. Real production paths stay enforced; only this one call is relaxed.
 
-## What to watch in the first week after 100%
+## Three misreadings worth correcting
 
-When `appCheckRolloutPercent = 100` and the Firebase console is set to enforced, here is the metric set I check every morning for seven days.
+**"Enforcing App Check stops Crashlytics reports."** Crashlytics is not covered by App Check. Reports keep arriving. If they stop, look for another cause.
 
-Daily crash-free sessions in Crashlytics, compared to the prior week. Anything more than a 0.05 percentage point drop is worth investigating, because App Check rejecting Crashlytics traffic will *raise* the number while hiding real crashes.
+**"One Remote Config flag rolls everything back instantly."** It covers the client and functions that check in code. Products enforced in the console have to be undone in the console.
 
-Remote Config `fetchAndActivate` success rate. If the 200-response ratio for the Remote Config fetch endpoint dips below 99%, you are seeing App Check rejecting your own Remote Config traffic, which is recursively bad because Remote Config is your rollback channel.
+**"Enforcement takes effect the moment you click."** The docs say it can take up to 15 minutes. So I look again 20 minutes later, rather than relaxing — or panicking — straight after the switch.
 
-The AdMob `ad_request → impression` ratio. App Check should not move this directly, but if your ad routing depends on Realtime Database flags and Realtime Database is being rejected, fill rate will quietly slip.
+## What to watch in the first week
 
-The "unverified requests" count in the App Check console itself. If this is still non-zero after a full 100% rollout, the most likely culprits are forgotten debug providers on staff devices, or older app versions still in the wild. Which of the two it is comes straight out of the heartbeat log from the previous section, so that is the first thing I open. Older versions need a forced upgrade strategy of their own, but in the meantime a Remote Config flag like `appCheckMinVersion` lets you scope enforcement only to clients above a given build number.
+For the week after enforcing layer two, these are the four numbers I follow:
 
-If I keep those four numbers on a single spreadsheet and look at them for seven minutes each morning, App Check stops being scary and becomes routine. If I skip that habit and just leave enforcement on, I end up on the wrong side of a Monday morning where Crashlytics is "wonderfully quiet."
+First, Realtime Database concurrent connections. A sharp drop against the same weekday last week points to enforcement rejections.
 
-Done right, App Check pays off twice — once in more stable AdMob payouts, once in lower Firebase backend abuse. Hope this saves someone a 3am incident.
+Second, Crashlytics session counts and crash-free rate. Being outside App Check, they arrive under the same conditions before and after. If they hold steady while connections fall, the cause is on the App Check side.
+
+Third, AdMob's request-to-impression ratio. It is independent of App Check, but if ad flags come from Realtime Database, it moves when that does.
+
+Fourth, unverified requests in App Check's metrics. If they persist after enforcement, a test device without the debug provider or an old app version is the likely source. The heartbeat log above tells you which, by version. The proper fix for old versions is a forced-update design, but in the meantime an `appCheckMinVersion` Remote Config flag is a practical way to narrow scope.
+
+## What to do next
+
+List the Firebase products your app uses and place each one in the first table. If Storage is the only enforceable one, the risk is much smaller than it looks. If Realtime Database is on the list, bookmark the concurrent-connections graph before you start.
+
+Since that Monday, on any day I advance enforcement, the first thing I open is the connections graph, not Crashlytics. Watching the right place is the one rule I intend to keep, however familiar this becomes.
