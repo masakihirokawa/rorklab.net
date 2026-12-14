@@ -4,19 +4,19 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "ASTRA — Rork に GPT-6.3 Astra（1M コンテキスト）が加わりました。1回あたり GPT-6.2 Sol の約4倍のクレジットです",
-    "SEO — サイトのあるプロジェクトで、無料の SEO 監査を More > SEO から走らせられます",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り17日、アプリ内 AI 機能の月額を見直しを",
-    "FOCUS — expo-router 58.1 から、保護された画面に戻ると useFocusEffect が走らない、という報告が出ています",
-    "SDK — SDK の更新は、受け入れる日と見送る日を先に決めておくと年末も慌てません",
+    "SHARE — Rork の Share 画面で、名前で招待した人とリンクで参加した人が分かれて表示されるようになりました",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り16日、アプリ内 AI 機能の月額を見直しを",
+    "WEB — expo-router の Web 版で、行き来した画面が残り続けメモリが増える、という報告が出ています",
+    "CACHE — 2027/1/12 から Gemini 4 のキャッシュ書き込みは1.25倍に。残り28日、アプリ内 AI の費用を見直しを",
+    "EXPORT — プランを下げる前に、プロジェクトを書き出しておく順番を決めておくと安心です",
     "SWIFT — Swift Student Challenge 2027 は 2/8〜2/28 に応募を受け付けます",
   ],
   en: [
-    "ASTRA — Rork adds GPT-6.3 Astra with a 1M context. Each message costs about 4x the credits of GPT-6.2 Sol",
-    "SEO — Projects with a website can now run a free SEO audit from More > SEO",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 17 days left to recheck in-app AI costs",
-    "FOCUS — Developers report useFocusEffect not firing on protected-route fallback screens since expo-router 58.1",
-    "SDK — Decide in advance when you take an SDK upgrade and when you skip one, and year-end gets calmer",
+    "SHARE — Rork's Share dialog now lists people invited by name separately from those who joined via link",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 16 days left to recheck in-app AI costs",
+    "WEB — Developers report expo-router on web keeping visited screens mounted, so memory keeps growing",
+    "CACHE — From 2027/1/12, Gemini 4 cache writes cost 1.25x. 28 days left to recheck in-app AI costs",
+    "EXPORT — Before downgrading your plan, decide the order in which you export your projects",
     "SWIFT — The Swift Student Challenge 2027 is open for submissions 2/8–2/28",
   ]
 };
