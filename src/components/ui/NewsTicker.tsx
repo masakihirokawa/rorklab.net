@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "SHARE — Rork の Share 画面で、名前で招待した人とリンクで参加した人が分かれて表示されるようになりました",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り16日、アプリ内 AI 機能の月額を見直しを",
-    "WEB — expo-router の Web 版で、行き来した画面が残り続けメモリが増える、という報告が出ています",
-    "CACHE — 2027/1/12 から Gemini 4 のキャッシュ書き込みは1.25倍に。残り28日、アプリ内 AI の費用を見直しを",
-    "EXPORT — プランを下げる前に、プロジェクトを書き出しておく順番を決めておくと安心です",
-    "SWIFT — Swift Student Challenge 2027 は 2/8〜2/28 に応募を受け付けます",
+    "RN0891 — React Native v0.89.1 で、iOS の ScrollView が最初の描画からセーフエリアの余白を当てるようになりました",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り15日、アプリ内 AI 機能の月額の見直しを",
+    "XCODE27 — SDK 59 の空プロジェクトで Xcode 27 のアーカイブが黙って止まる、という報告が出ています",
+    "MAX — Rork Max を検討するなら、契約前に作りたいアプリに要る機能を書き出すと選びやすくなります",
+    "APPLE — Apple Developer を個人と法人のどちらで登録するかは、ストアに出す名前を先に決めると選べます",
+    "COMPANION — 実機で確かめるときは、Companion と端末を同じネットワークに置くところから始めます",
   ],
   en: [
-    "SHARE — Rork's Share dialog now lists people invited by name separately from those who joined via link",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 16 days left to recheck in-app AI costs",
-    "WEB — Developers report expo-router on web keeping visited screens mounted, so memory keeps growing",
-    "CACHE — From 2027/1/12, Gemini 4 cache writes cost 1.25x. 28 days left to recheck in-app AI costs",
-    "EXPORT — Before downgrading your plan, decide the order in which you export your projects",
-    "SWIFT — The Swift Student Challenge 2027 is open for submissions 2/8–2/28",
+    "RN0891 — React Native v0.89.1 applies iOS ScrollView safe-area padding from the very first frame",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 15 days left to recheck in-app AI costs",
+    "XCODE27 — Developers report Xcode 27 archives silently stalling on a blank SDK 59 project",
+    "MAX — Considering Rork Max? List the features your app needs before you subscribe",
+    "APPLE — Enrolling in Apple Developer as an individual or an organization? Decide your store name first",
+    "COMPANION — Testing on a device? Start by putting Companion and the device on the same network",
   ]
 };
 
