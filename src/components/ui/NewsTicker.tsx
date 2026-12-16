@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "RN0891 — React Native v0.89.1 で、iOS の ScrollView が最初の描画からセーフエリアの余白を当てるようになりました",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り15日、アプリ内 AI 機能の月額の見直しを",
-    "XCODE27 — SDK 59 の空プロジェクトで Xcode 27 のアーカイブが黙って止まる、という報告が出ています",
+    "EXPO59 — Expo の npm の next は 59.0.2、latest は 58.1.4 になりました",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り14日、アプリ内 AI 機能の月額の見直しを",
+    "STATUS — expo-router と組むと expo-status-bar が効かない、という報告が出ています",
+    "GO — 実機での確認は、Expo Go と開発ビルドで更新の見え方が違う点を先に押さえると迷いません",
     "MAX — Rork Max を検討するなら、契約前に作りたいアプリに要る機能を書き出すと選びやすくなります",
     "APPLE — Apple Developer を個人と法人のどちらで登録するかは、ストアに出す名前を先に決めると選べます",
-    "COMPANION — 実機で確かめるときは、Companion と端末を同じネットワークに置くところから始めます",
   ],
   en: [
-    "RN0891 — React Native v0.89.1 applies iOS ScrollView safe-area padding from the very first frame",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 15 days left to recheck in-app AI costs",
-    "XCODE27 — Developers report Xcode 27 archives silently stalling on a blank SDK 59 project",
+    "EXPO59 — On npm, Expo's next tag is now 59.0.2 and latest is 58.1.4",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 14 days left to recheck in-app AI costs",
+    "STATUS — Developers report expo-status-bar having no effect alongside expo-router",
+    "GO — Testing on a device? Know how Expo Go and dev builds show updates differently before you start",
     "MAX — Considering Rork Max? List the features your app needs before you subscribe",
     "APPLE — Enrolling in Apple Developer as an individual or an organization? Decide your store name first",
-    "COMPANION — Testing on a device? Start by putting Companion and the device on the same network",
   ]
 };
 
