@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "EXPO59 — Expo の npm の next は 59.0.2、latest は 58.1.4 になりました",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り14日、アプリ内 AI 機能の月額の見直しを",
-    "STATUS — expo-router と組むと expo-status-bar が効かない、という報告が出ています",
-    "GO — 実機での確認は、Expo Go と開発ビルドで更新の見え方が違う点を先に押さえると迷いません",
-    "MAX — Rork Max を検討するなら、契約前に作りたいアプリに要る機能を書き出すと選びやすくなります",
-    "APPLE — Apple Developer を個人と法人のどちらで登録するかは、ストアに出す名前を先に決めると選べます",
+    "EXPO59 — Expo の npm の next が 59.0.3 になりました。latest は 58.1.4 のままです",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り13日、アプリ内 AI 機能の月額の見直しを",
+    "METRO — 開発ビルドの一覧に手元の Metro が出なくなった、という報告が出ています",
+    "PREVIEW — 高解像度の画像を待つ間は、小さな下絵を先に出して入れ替えると単色の画面を見せずに済みます",
+    "ENV — eas.json に書いた環境変数は、prebuild の段階で読めているかを先に確かめると迷いません",
+    "BACK — 「戻る」を止める処理は、入れ子の画面だと効き方が変わることがあります",
   ],
   en: [
-    "EXPO59 — On npm, Expo's next tag is now 59.0.2 and latest is 58.1.4",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 14 days left to recheck in-app AI costs",
-    "STATUS — Developers report expo-status-bar having no effect alongside expo-router",
-    "GO — Testing on a device? Know how Expo Go and dev builds show updates differently before you start",
-    "MAX — Considering Rork Max? List the features your app needs before you subscribe",
-    "APPLE — Enrolling in Apple Developer as an individual or an organization? Decide your store name first",
+    "EXPO59 — On npm, Expo's next tag is now 59.0.3, while latest stays at 58.1.4",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 13 days left to recheck in-app AI costs",
+    "METRO — Developers report the local Metro server no longer showing up in dev builds' server list",
+    "PREVIEW — While a full-size image loads, show a small preview first so users never stare at a blank color",
+    "ENV — Check that eas.json environment variables actually reach the prebuild step before you debug further",
+    "BACK — Blocking the back action can behave differently on screens inside nested layouts",
   ]
 };
 
