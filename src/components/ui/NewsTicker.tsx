@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "EXPO59 — Expo の npm の next が 59.0.3 になりました。latest は 58.1.4 のままです",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り13日、アプリ内 AI 機能の月額の見直しを",
-    "METRO — 開発ビルドの一覧に手元の Metro が出なくなった、という報告が出ています",
+    "EXPO59 — Expo の npm の next が 59.0.5 になりました。latest は 58.1.4 のままです",
+    "YEARLY — Rork の有料プランに年払いが加わりました。クレジットは毎月補充され、繰り越しはありません",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り11日、アプリ内 AI 機能の月額の見直しを",
+    "SWIFTPM — SDK 59 beta で SwiftPM を使うと、TestFlight のビルドが起動直後に落ちる、という報告が出ています",
     "PREVIEW — 高解像度の画像を待つ間は、小さな下絵を先に出して入れ替えると単色の画面を見せずに済みます",
-    "ENV — eas.json に書いた環境変数は、prebuild の段階で読めているかを先に確かめると迷いません",
-    "BACK — 「戻る」を止める処理は、入れ子の画面だと効き方が変わることがあります",
+    "OTA — OTA 更新は一部の利用者から段階的に広げると、不具合の影響を小さくできます",
   ],
   en: [
-    "EXPO59 — On npm, Expo's next tag is now 59.0.3, while latest stays at 58.1.4",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 13 days left to recheck in-app AI costs",
-    "METRO — Developers report the local Metro server no longer showing up in dev builds' server list",
+    "EXPO59 — On npm, Expo's next tag is now 59.0.5, while latest stays at 58.1.4",
+    "YEARLY — Paid Rork plans can now be billed yearly. Credits still refill monthly and don't roll over",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 11 days left to recheck in-app AI costs",
+    "SWIFTPM — Developers report SDK 59 beta TestFlight builds with SwiftPM crashing right at launch",
     "PREVIEW — While a full-size image loads, show a small preview first so users never stare at a blank color",
-    "ENV — Check that eas.json environment variables actually reach the prebuild step before you debug further",
-    "BACK — Blocking the back action can behave differently on screens inside nested layouts",
+    "OTA — Roll out OTA updates to a small group first, so a bad release reaches fewer users",
   ]
 };
 
