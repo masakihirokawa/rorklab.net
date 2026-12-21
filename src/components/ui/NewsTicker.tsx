@@ -6,18 +6,18 @@ const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
     "EXPO59 — Expo の npm の next が 59.0.5 になりました。latest は 58.1.4 のままです",
     "YEARLY — Rork の有料プランに年払いが加わりました。クレジットは毎月補充され、繰り越しはありません",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り10日、アプリ内 AI 機能の月額の見直しを",
-    "SECURE — Android 11 以下で Keystore が再起動すると、secure-store の項目が消える、という報告が出ています",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り9日、アプリ内 AI 機能の月額の見直しを",
+    "SENSOR — iOS で DeviceMotion の interval が文書のミリ秒ではなく秒で返る、という報告が出ています",
     "PREVIEW — 高解像度の画像を待つ間は、小さな下絵を先に出して入れ替えると単色の画面を見せずに済みます",
-    "OTA — OTA 更新は一部の利用者から段階的に広げると、不具合の影響を小さくできます",
+    "NEW — 新着：OTA 更新のあと iOS だけ起動のたびに落ちるとき",
   ],
   en: [
     "EXPO59 — On npm, Expo's next tag is now 59.0.5, while latest stays at 58.1.4",
     "YEARLY — Paid Rork plans can now be billed yearly. Credits still refill monthly and don't roll over",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 10 days left to recheck in-app AI costs",
-    "SECURE — Developers report expo-secure-store items vanishing after the Keystore restarts on Android 11 and below",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 9 days left to recheck in-app AI costs",
+    "SENSOR — Developers report DeviceMotion intervals on iOS coming back in seconds, not milliseconds as documented",
     "PREVIEW — While a full-size image loads, show a small preview first so users never stare at a blank color",
-    "OTA — Roll out OTA updates to a small group first, so a bad release reaches fewer users",
+    "NEW — New: When iOS crashes on every launch after an OTA update",
   ]
 };
 
