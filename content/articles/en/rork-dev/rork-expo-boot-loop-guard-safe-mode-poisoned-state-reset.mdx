@@ -5,185 +5,337 @@ category: "rork-dev"
 level: "advanced"
 premium: true
 date: "2026-06-22T21:05"
+updated: "2026-12-21T19:49"
 author: "Rork Lab"
-description: "When a persisted cache goes bad and the app crashes at the same spot on every launch, the only option left to the user is to reinstall. This article designs a safe-mode boot for Expo (React Native): the app counts its own early crashes, confirms a launch only once it becomes interactive, and resets just the dangerous state in graduated steps."
+description: "Give an Expo app a way out when corrupt persisted data crashes every launch: why skipping rehydration only opens one launch in four, and a stepwise quarantine that works on React Native 0.87+ and MMKV v4."
 tags: ["Rork", "Expo", "React Native", "Crash Resilience", "MMKV", "Architecture"]
 highlights:
   - "Escaping a boot loop that neither ErrorBoundary nor Crashlytics can break — by letting the app notice and recover on its own"
-  - "Counting a launch as unconfirmed until the app becomes interactive, and why only synchronous storage (MMKV) can record that counter reliably"
+  - "Why a safe mode that only skips rehydration falls back into the loop, and decision logic that quarantines one level per failure until an ordinary launch holds"
   - "A graduated reset ladder that minimizes blast radius, with a hard rule never to touch user-created data"
 ---
 
-Running several apps on my own as an indie developer, I occasionally get a report that reads like a dead end: on one particular device, the app crashes the instant it launches and never opens again. I have hit this myself. A piece of persisted settings had turned into a corrupt record, the restore step on startup threw an exception right there, and from then on the app died at the same spot no matter how many times it was reopened.
+Running several apps on my own, I occasionally get a report that reads like a dead end: on one particular device, the app crashes the instant it launches and never opens again. I have hit this myself. A piece of persisted settings had turned into a corrupt record, the restore step threw on it, and from then on the app died at the same spot no matter how many times it was reopened.
 
-What makes it brutal is how few options the user has left. The app won't open, the settings screen is unreachable, so there is nothing to do but uninstall and reinstall. And a reinstall is exactly the kind of moment that produces the harshest line in a review.
+What makes it brutal is how few options the user has left. The app won't open and the settings screen is unreachable, so there is nothing to do but uninstall and reinstall.
 
-This article is about not fixing that broken state by hand after the fact, but designing a safe-mode boot: the app itself recognizes that it keeps crashing early, throws away only the dangerous state in graduated steps, and stands back up.
+So this is not about repairing broken state by hand afterwards. It is about an app that notices it keeps dying early, sets aside only the risky state one step at a time, and stands back up. Version-specific details were checked in December 2026 against the published packages for React Native 0.89.1, react-native-mmkv 4.3.2, and React Native Firebase 27.2.0.
 
-## Why ErrorBoundary and Crashlytics Can't Get You Out
+## Why ErrorBoundary and Crashlytics can't get you out
 
-Let me first place where the usual defenses fall short on this specific problem.
+An ErrorBoundary only protects the inside of the React render tree. Most boot loops happen while a provider rehydrates a persisted store, or while a module is being evaluated. If the crash lands before the tree mounts, there is nothing to catch. I covered the basics in [a practical Error Boundary and unhandled promise setup](/en/articles/rork-dev/rork-error-boundary-unhandled-promise-production-guide), but a crash before mount is out of its reach.
 
-ErrorBoundary is powerful, but it only protects the inside of the React render tree. Most boot loops happen while a provider is rehydrating a persisted store, or during native module initialization. If the crash lands before the tree mounts, the boundary has nothing to catch. The fundamentals of catching exceptions in React — down to unhandled promises — are covered in [designing an ErrorBoundary that doesn't drop unhandled promises](/articles/rork-dev/rork-error-boundary-unhandled-promise-production-guide), but a crash before mount is still out of its reach.
+Crashlytics records after the fact; it doesn't stop the loop on the device. This also differs from an [iOS 0x8badf00d watchdog termination](/en/articles/rork-dev/rork-ios-launch-watchdog-0x8badf00d-fix), where the OS ends a process whose main thread is stuck. Here the code is fine. The persisted data it was handed is not.
 
-Crashlytics records the crash, but the record is after the fact. It does not stop the loop on the user's device. This is also different from an [iOS 0x8badf00d watchdog termination](/articles/rork-dev/rork-ios-launch-watchdog-0x8badf00d-fix), where the OS kills you for blocking the main thread. Here the code is running correctly — the persisted data it was handed is the thing that is broken. Fixing the code doesn't save a device that already holds the poisoned state.
+What you need is neither observation nor capture but **a recovery routine that runs by itself on the device**.
 
-So what you need is neither observation nor capture, but **recovery logic that runs on its own on the device**. It helps to think of it as taking [the white-screen-versus-crash triage at launch](/articles/rork-dev/rork-app-launch-crash-white-screen-fix) one step further and letting the app perform that triage itself.
+## My first design opened one launch in four
 
-## The Core Idea: Count a Launch as Unconfirmed Until It Becomes Interactive
+Let me show the mistake first. My original version said: after three crashes in a row, skip rehydration on the next launch. That does open the app. Because it opened, the failure counter went back to zero. And the corrupt data was still sitting on the device.
 
-The mechanism at the center is simple.
+Tracing nine launches of that logic in Node gave me this:
 
-The moment a launch begins, increment an "unconfirmed launch" counter by one. When the app actually reaches an interactive state — the first screen has rendered and the user can touch it — reset that counter to zero. Call this "confirming the launch."
+```text
+1:crash / 2:crash / 3:crash / 4:safe ok / 5:crash / 6:crash / 7:crash / 8:safe ok / 9:crash
+```
 
-If the app crashes before it becomes interactive, the confirm never runs. The counter stays elevated. The next launch increments it again, and if it crashes again, the count keeps building. When that happens enough times in a row, you conclude that this device has entered a boot loop.
+It opens once on the fourth launch and starts crashing again on the fifth. I hadn't fixed the loop, only stretched its period from one to four. Worse, since the counter kept resetting, the "wipe deeper if it keeps failing" steps could never be reached.
+
+The rule I drew from that is the core of this design: **don't step around the suspect; move it out of the way, then try an ordinary launch.** An ordinary launch succeeding is the only real proof that anything was fixed.
+
+## Count launches as unconfirmed, and climb one step per failure
+
+When a launch begins, add one to an "unconfirmed" counter. When the app becomes interactive, reset it to zero. If it dies in between, the number stays. Three left over means step 1, four means step 2, and so on: one level deeper per additional failure.
 
 ```ts
-import { MMKV } from 'react-native-mmkv'
+// boot-guard.ts
+import { createMMKV } from 'react-native-mmkv' // v3 and earlier: new MMKV({ id })
 
-const store = new MMKV({ id: 'boot-guard' })
-const KEY_PENDING = 'boot.pending'      // consecutive unconfirmed launches
-const KEY_LAST = 'boot.lastStartAt'     // timestamp of the most recent launch
-const FAILED_BOOT_THRESHOLD = 3         // this many consecutive failures -> safe mode
-const RECENT_WINDOW_MS = 30_000         // launches farther apart aren't "consecutive"
+const store = createMMKV({ id: 'boot-guard' }) // never share the app's own store
+const KEY_PENDING = 'boot.pending'     // launches that ended unconfirmed
+const KEY_LAST = 'boot.lastStartAt'
+const KEY_RETRY = 'boot.retryOnce'     // set by "try again" on the recovery screen
 
-export type BootDecision = { safeMode: boolean; failedBoots: number }
+const FIRST_LEVEL_AT = 3               // this many failures -> step 1
+const MAX_LEVEL = 4
+const EXPIRE_MS = 24 * 60 * 60 * 1000  // start over after a day
 
-// Call at the very top of the entry, before mounting any provider
-export function beginBoot(): BootDecision {
-  const now = Date.now()
-  const lastStart = store.getNumber(KEY_LAST) ?? 0
-  let pending = store.getNumber(KEY_PENDING) ?? 0
+export type BootDecision = { level: 0 | 1 | 2 | 3 | 4; failedBoots: number }
 
-  // Not a quick succession -> not a boot loop. Start counting over.
-  if (now - lastStart > RECENT_WINDOW_MS) pending = 0
+export function beginBoot(now = Date.now()): BootDecision {
+  const last = store.getNumber(KEY_LAST) ?? 0
+  let failed = store.getNumber(KEY_PENDING) ?? 0
+  if (now - last > EXPIRE_MS) failed = 0
 
-  store.set(KEY_PENDING, pending + 1)
+  store.set(KEY_PENDING, failed + 1)
   store.set(KEY_LAST, now)
 
-  // Before this launch even starts, have we already failed the threshold?
-  return { safeMode: pending >= FAILED_BOOT_THRESHOLD, failedBoots: pending }
+  if (store.getBoolean(KEY_RETRY)) {
+    store.remove(KEY_RETRY)
+    return { level: 0, failedBoots: failed }
+  }
+  const level = Math.min(Math.max(failed - FIRST_LEVEL_AT + 1, 0), MAX_LEVEL)
+  return { level: level as BootDecision['level'], failedBoots: failed }
 }
 
-// Call once the app is interactive. This clears the consecutive-failure count.
+// The app reached an interactive state
 export function confirmBoot() {
   store.set(KEY_PENDING, 0)
 }
+
+// Not a crash: the user simply left right away
+export function forgiveBoot() {
+  const n = store.getNumber(KEY_PENDING) ?? 0
+  store.set(KEY_PENDING, Math.max(n - 1, 0))
+}
+
+export function allowOneNormalBoot() {
+  store.set(KEY_RETRY, true)
+}
 ```
 
-The `RECENT_WINDOW_MS` gate exists to avoid false positives. A user who opens the app, closes it right away, and opens it again days later is not in a crash loop. Only launches that pile up in quick succession count as one.
+`EXPIRE_MS` is deliberately long. I used to count only launches within 30 seconds of each other. But not everyone reopens a crashed app immediately. For someone retrying once a minute, every attempt reset the count and step 1 never arrived.
 
-## Why You Can Only Count This with Synchronous Storage (MMKV)
+A long window has the opposite risk: mistaking "opened and closed quickly" for a failure. I separate those with `forgiveBoot`, not with time, as you'll see below.
 
-This is the first place the implementation trips people up. If you try to write this counter with `AsyncStorage`, it will almost certainly fail.
+Here is the same logic run against a stub in Node, with the corruption placed in four different spots and one launch per minute:
 
-The reason is that `AsyncStorage` writes asynchronously. Even if `beginBoot()` issues a write, the value may not have reached disk before the crash hits, so the counter never increments. A boot loop is precisely the "crash right after launch" phenomenon, which makes it very likely the write doesn't land in time.
+```text
+query cache      1:L0 crash / 2:L0 crash / 3:L0 crash / 4:L1 ok / 5:L0 ok
+ui settings      1:L0 crash / 2:L0 crash / 3:L0 crash / 4:L1 crash / 5:L2 ok / 6:L0 ok
+volatile record  1:L0 crash / 2:L0 crash / 3:L0 crash / 4:L1 crash / 5:L2 crash / 6:L3 ok / 7:L0 ok
+user data        1:L0 crash / 2:L0 crash / 3:L0 crash / 4:L1 crash / 5:L2 crash / 6:L3 crash / 7:L4 recovery
+```
 
-`react-native-mmkv` has a synchronous API: by the time `store.set()` returns, the value is committed. For "the one line you must persist right before a crash," that synchronicity is exactly what you need. A full comparison of the persistence options lives in [choosing between AsyncStorage, MMKV, and SQLite](/articles/rork-dev/rork-local-storage-asyncstorage-mmkv-sqlite-guide), but for a boot guard there is effectively one choice.
+Look at the launch after each `ok`. It is L0, an ordinary launch, and it holds. The cause is gone, so no further steps are needed. This checks the decision order; it is not a recording of real device crashes.
 
-One more thing: keep the boot-guard store under **a separate ID from your app's main persisted store**. If the app's own data is what's corrupt and triggering safe mode, and the counter lives in that same store, you'll sweep it into the reset and shoot yourself in the foot.
+## Why the counter needs storage that writes synchronously
 
-## The Safe-Mode Reset Ladder — Minimizing Blast Radius
+Write this counter with `AsyncStorage` and you will probably lose it. The write is asynchronous, so if the app dies before it finishes, nothing is kept. A boot loop is by definition a crash right after launch, so assume the write won't make it.
 
-Once you are in safe mode, do not wipe everything at once. Think in terms of a ladder: try the operation that loses the least first, and only step deeper if it keeps crashing.
+`set()` in `react-native-mmkv` is synchronous. The API changed between versions, though. In v4, `new MMKV()` became `createMMKV()`, `delete()` became `remove()`, and `react-native-nitro-modules` must be installed alongside it.
+
+```bash
+npx expo install react-native-mmkv react-native-nitro-modules
+npx expo prebuild
+```
+
+It contains native code, so it won't run in Expo Go; test in a development build. If you already use `expo-sqlite`, the synchronous calls in `expo-sqlite/kv-store` (`setItemSync` / `getItemSync`) can play the same role. One criterion decides it: **is the write finished by the time the call returns?** For a wider comparison, see [choosing AsyncStorage, MMKV, and SQLite by measurement](/en/articles/rork-dev/rork-local-storage-asyncstorage-mmkv-sqlite-guide).
+
+## Call it in the wrong place and you crash before counting
+
+Putting `beginBoot()` at the top of `App.tsx` may still be too late, because every `import` in a file is evaluated before any of its statements.
+
+```tsx
+// Before: it looks first, but the stores module runs earlier
+import { useSettings } from './stores/settings' // rehydrates here, and throws
+import { beginBoot } from './boot-guard'
+
+const decision = beginBoot() // never reached
+```
+
+Stores backed by synchronous storage are especially prone to this, since they can finish rehydrating the moment the module loads. So I moved the counting into its own file and import it first at the entry point.
+
+```ts
+// boot-session.ts — counts, and cleans up if needed, just by being imported
+import { AppState } from 'react-native'
+import { beginBoot, confirmBoot, forgiveBoot } from './boot-guard'
+import { applyReset } from './boot-reset'
+
+export const decision = beginBoot()
+if (decision.level >= 1 && decision.level <= 3) applyReset(decision.level)
+
+let confirmed = false
+let forgiven = false
+
+// Going to the background before confirmation is not a crash
+const sub = AppState.addEventListener('change', (state) => {
+  if (state === 'background' && !confirmed && !forgiven) {
+    forgiven = true
+    forgiveBoot()
+  }
+})
+
+export function scheduleBootConfirm() {
+  requestIdleCallback(() => {
+    setTimeout(() => {
+      if (confirmed) return
+      confirmed = true
+      sub.remove()
+      confirmBoot()
+    }, 2000)
+  }, { timeout: 3000 })
+}
+```
+
+```ts
+// index.ts — point "main" in package.json at this file
+import './boot-session'      // must be line one
+import 'expo-router/entry'
+```
+
+Don't import the app's own stores from `boot-session.ts`. That would undo the whole point of separating the order.
+
+I used to time the confirmation with `InteractionManager.runAfterInteractions`. That API was removed in React Native 0.87, and `requestIdleCallback` is the documented replacement. Upgrade with the old call in place and the code meant to protect your launch becomes the thing that breaks it.
+
+The two-second grace period watches the initialization that runs after the first paint. Too short and you miss "it rendered, then died"; too long and healthy launches stay unconfirmed. If your app does heavy setup, extend it until ad SDKs and the like have finished.
+
+## Clean up in order of what it costs
+
+Never wipe everything at once. Decide in advance what each step may touch.
 
 <table>
   <thead>
-    <tr><th>Step</th><th>Condition (consecutive failures)</th><th>Action</th><th>What is lost</th></tr>
+    <tr><th>Step</th><th>Unconfirmed launches</th><th>Action</th><th>What is lost</th></tr>
   </thead>
   <tbody>
-    <tr><td>1</td><td>3 or more</td><td>Discard server-derived query cache</td><td>Nothing (restored by refetch)</td></tr>
-    <tr><td>2</td><td>4 or more</td><td>Reset rebuildable local state such as UI settings and view state</td><td>Settings like theme and sort order</td></tr>
-    <tr><td>3</td><td>6 or more</td><td>Delete only volatile records suspected of corruption</td><td>Cache-like temporary data only</td></tr>
-    <tr><td>4</td><td>Still not recovering</td><td>Show a recovery screen and reset only with the user's consent</td><td>Only what was consented to</td></tr>
+    <tr><td>1</td><td>3</td><td>Discard server-derived query cache</td><td>Nothing (refetched)</td></tr>
+    <tr><td>2</td><td>4</td><td>Reset rebuildable settings such as theme and sort order</td><td>Display preferences</td></tr>
+    <tr><td>3</td><td>5</td><td>Move drafts, scroll positions and similar to quarantine</td><td>Temporary data (a copy remains)</td></tr>
+    <tr><td>4</td><td>6 or more</td><td>Delete nothing; show a recovery screen</td><td>Only what the user agrees to</td></tr>
   </tbody>
 </table>
 
 ```ts
-export function enterSafeMode(failedBoots: number) {
-  // Least destructive first; step deeper the worse it gets.
-  clearQueryCache()                              // step 1: comes back via refetch
-  if (failedBoots >= 4) clearRebuildableState()  // step 2: settings, view state
-  if (failedBoots >= 6) wipeVolatileRecords()    // step 3: suspected-corrupt temp data
+// boot-reset.ts — open stores by ID only; never import app modules here
+import { createMMKV } from 'react-native-mmkv'
 
-  // Always leave a trace for observability (see below)
-  crashBreadcrumb('entered_safe_mode', { failedBoots })
+export function applyReset(level: 1 | 2 | 3) {
+  createMMKV({ id: 'query-cache' }).clearAll()
+  if (level >= 2) createMMKV({ id: 'ui-settings' }).clearAll()
+  if (level >= 3) quarantine('volatile')
+}
+
+// Keep a copy before removing. It doubles as evidence.
+function quarantine(id: string) {
+  const from = createMMKV({ id })
+  const to = createMMKV({ id: `${id}.quarantine` })
+  to.clearAll()
+  for (const key of from.getAllKeys()) {
+    const value = from.getString(key)
+    if (value !== undefined) to.set(key, value)
+  }
+  from.clearAll()
 }
 ```
 
-There is one principle this ladder is built to protect: **never touch data the user created themselves — notes, photos, favorites — without consent.** The only things safe to delete automatically are "what can be refetched from the server" and "what can be recomputed or rebuilt." Even when you step into a reset at step 4, explain on screen what will be removed and wait for the user to act. Breaking the experience in the name of recovery defeats the purpose.
+The ladder only works if your data is already split into stores by purpose. If settings, cache, and notes all live in one default store, step 1 takes everything with it. Sorting that out first is the most valuable preparation you can do.
 
-## Where to Place the Signal That "Confirms" a Launch
+One principle stays fixed: **nothing the user made themselves — notes, photos, favorites — is touched without consent.** Only what can be refetched or rebuilt may be removed automatically.
 
-When to reset the unconfirmed counter is the other pillar of this design. Too early, and a crash that happens after confirm — while initialization is still finishing — won't be detected as a loop. Too late, and you raise the odds of misjudging a healthy launch as a failure.
+## Step 4 mounts no providers, only a recovery screen
 
-The placement I settled on is three-staged: navigation ready, then after the first interaction, then a short grace period.
-
-```tsx
-import { InteractionManager } from 'react-native'
-import { confirmBoot } from './boot-guard'
-
-let confirmTimer: ReturnType<typeof setTimeout> | null = null
-
-// Call from RootNavigation's onReady
-export function scheduleBootConfirm() {
-  InteractionManager.runAfterInteractions(() => {
-    // Wait a little for post-launch init to settle before confirming
-    confirmTimer = setTimeout(() => confirmBoot(), 2000)
-  })
-}
-
-export function cancelBootConfirm() {
-  if (confirmTimer) clearTimeout(confirmTimer)
-}
-```
-
-`InteractionManager.runAfterInteractions` waits for the first animations and transitions to settle, and then we wait about two more seconds before confirming. If the app crashes during that grace period, it stays unconfirmed — so loops of the "renders fine but dies in the work right after" variety are also caught.
-
-The entry assembly looks like this. Calling `beginBoot()` before mounting any provider, and feeding that decision into the providers' rehydration behavior, is the crux.
+If it still crashes after step 3, what's left is either the user's own data or a bug that has nothing to do with data. Don't automate past this point.
 
 ```tsx
-import { beginBoot, enterSafeMode } from './boot-guard'
+// app/_layout.tsx
+import { reloadAppAsync } from 'expo'
+import { Slot } from 'expo-router'
+import { lazy, Suspense, useEffect } from 'react'
+import { Button, Text, View } from 'react-native'
+import { decision, scheduleBootConfirm } from '../boot-session'
+import { allowOneNormalBoot } from '../boot-guard'
 
-const decision = beginBoot()             // call before anything else
-if (decision.safeMode) enterSafeMode(decision.failedBoots)
+// Not loaded at step 4: evaluating it may be enough to crash
+const AppProviders = lazy(() => import('../src/AppProviders'))
 
-export default function App() {
+function Recovery() {
   return (
-    <Providers skipRehydration={decision.safeMode}>
-      <RootNavigation onReady={scheduleBootConfirm} />
-    </Providers>
+    <View style={{ flex: 1, justifyContent: 'center', padding: 24, gap: 16 }}>
+      <Text>The app failed to start several times. Your saved notes were not removed.</Text>
+      <Button
+        title="Try opening normally"
+        onPress={() => { allowOneNormalBoot(); reloadAppAsync() }}
+      />
+    </View>
+  )
+}
+
+function Confirm() {
+  useEffect(() => { scheduleBootConfirm() }, [])
+  return null
+}
+
+export default function Layout() {
+  if (decision.level === 4) return <Recovery />
+  return (
+    <Suspense fallback={null}>
+      <AppProviders>
+        <Slot />
+        <Confirm />
+      </AppProviders>
+    </Suspense>
   )
 }
 ```
 
-`skipRehydration` is doing the work. Since most boot loops are caused by "restoring corrupt persisted data," safe mode skips the restore entirely and starts from defaults. You get the app openable again without stepping on the exact spot that was failing.
+`Confirm` sits inside the providers, so if rehydration throws, confirmation is never reached. The recovery screen deliberately doesn't call `scheduleBootConfirm`; the count stays, and reopening the app brings the user back to the same screen.
 
-## Observing How Often Safe Mode Fires
+If "Try opening normally" crashes, the next launch goes straight to recovery. The stub printed `retry 0 then 4`: one ordinary launch allowed, then back to step 4. If you add a reset button, say on screen what will be removed and offer an export first.
 
-Self-recovery only earns its place in operations once you can observe it. Always leave a trace: that safe mode was entered, how deep into the ladder it went, and whether the launch ultimately confirmed.
+Keep in mind that expo-router also loads the screen files under `app/`. If those modules open stores at the top level, the `lazy` import buys you little. Create your stores on the `AppProviders` side.
+
+## Report a recovery as a non-fatal error
+
+Self-recovery only earns its place once you can see it, and there was a trap here too. Crashlytics `log()` messages are **attached to a later crash or non-fatal error**. When safe mode works and the app stops crashing, logs alone send nothing. The better it works, the less you see.
 
 ```ts
-import crashlytics from '@react-native-firebase/crashlytics'
+import {
+  getCrashlytics, recordError, setAttributes,
+} from '@react-native-firebase/crashlytics'
+import { decision } from './boot-session'
 
-export function crashBreadcrumb(event: string, attrs: Record<string, number | string>) {
-  crashlytics().log(`${event} ${JSON.stringify(attrs)}`)
-  for (const [k, v] of Object.entries(attrs)) {
-    crashlytics().setAttribute(`boot_${k}`, String(v))
-  }
+// Call once, after the launch is confirmed
+export async function reportBootRecovery() {
+  if (decision.level === 0) return
+  const c = getCrashlytics()
+  await setAttributes(c, {
+    boot_level: String(decision.level),
+    boot_failed: String(decision.failedBoots),
+  })
+  recordError(c, new Error(`boot recovery L${decision.level}`))
 }
 ```
 
-Left as a breadcrumb, even if safe mode fails to help and the app ultimately crashes, the crash report carries the fact that "safe mode had just been entered." That is a very effective starting point for diagnosis. Watching the firing rate over time lets you catch early when a specific app version or OS makes it spike. Treating crashes as a rate and a budget is continuous with [running crash-free rate as an SLO with an error budget](/articles/rork-dev/rork-crash-free-error-budget-slo-six-apps-investment-decision), and the boot guard is the last sheet of defense protecting that budget.
+Watch out for the older `crashlytics().log()` style as well. When I opened the 27.2.0 package, it exported only functions such as `getCrashlytics`; I found no default export.
 
-Ideally, the safe-mode firing rate stays close to zero. If firing becomes routine, that is not the guard saving you — it is a sign you are leaving the root cause unaddressed. The guard only buys time; it does not excuse fixing whatever is producing the broken data.
+If recoveries cluster around one release, you're much closer to the cause. That ties into [running crash-free rate as an SLO with an error budget](/en/articles/rork-dev/rork-crash-free-error-budget-slo-six-apps-investment-decision). Still, a guard only buys time. The fix isn't done until you've corrected whatever writes the bad data.
 
-## The Rollout Order, and the Principles That Keep It From Breaking Things
+## When the guard doesn't behave
 
-Finally, the order of adoption. Rather than shipping all of it to production at once, it is safer to begin with observation.
+<table>
+  <thead>
+    <tr><th>Symptom</th><th>Likely cause</th><th>How to check</th><th>Fix</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Steps never advance, however often it crashes</td><td>It dies before counting</td><td>Print <code>boot.pending</code> at the start of the next launch</td><td>Import <code>boot-session</code> on line one of the entry</td></tr>
+    <tr><td>Opens once, then crashes three more times</td><td>Bad data was skipped, not removed</td><td>See whether it repeats at L1</td><td>Replace "skip rehydration" with quarantine</td></tr>
+    <tr><td>Enters step 1 without any crash</td><td>Quick exits counted as failures</td><td>Go home one second after launch, three times</td><td>Call <code>forgiveBoot</code> on <code>background</code></td></tr>
+    <tr><td>Type error or exception on <code>new MMKV</code></td><td>You're on MMKV v4</td><td>Version in package.json</td><td>Use <code>createMMKV</code> and add nitro-modules</td></tr>
+    <tr><td>Reaches step 4 and every retry crashes</td><td>A code or OTA bug, not data</td><td>Does a fresh install crash too?</td><td>Ship a fix; the guard can't help</td></tr>
+    <tr><td>The counter is never written</td><td>A native crash before JavaScript starts</td><td>Find the crash position in device logs</td><td>Fix the native cause</td></tr>
+  </tbody>
+</table>
 
-First, ship only the boot-guard counting and the breadcrumb, with `enterSafeMode` as a no-op. That alone tells you how often boot loops actually happen in your app. Once firing is observable, enable just step 1 — discarding the query cache — and add steps as you confirm the effect.
+To test it, write invalid JSON into `ui-settings` in a development build and let your restore code throw. If it opens at step 2 and the next launch passes at L0, it is doing its job.
 
-Boiled down, two principles run through the whole design. One: **the line you must persist reliably has to be written synchronously.** Two: **only what can be rebuilt is safe to delete automatically.** Hold to those two and the boot guard becomes the user's last line of defense.
+## "It opened" and "it's fixed" are not the same
 
-If you carry several apps the way I do, it pays to extract the boot guard as a shared module and swap only the reset targets per app. Personally, once I settled on this shape, I finally moved past the situation where all I could tell a stuck user was "please wait for the next update."
+**"Safe mode opened, so it's fixed."** Opening and being fixed turned out to be different things. It's fixed when the next ordinary launch succeeds.
+
+**"Wrap rehydration in try/catch and you don't need a guard."** Do wrap it, and do it first. But a restore can succeed and hand a bad value to a component that then throws. The guard covers the places you forgot to wrap.
+
+**"A guard also saves me from a bad OTA update."** If the updated code dies while loading, the guard is inside that same bundle. That recovery belongs to the update system.
+
+## Where you may get stuck next
+
+If it still crashes after the data is cleaned up, suspect the update you shipped. For iOS apps that loop after an OTA, I wrote up the order in [ship a fix before rolling back to embedded](/en/articles/app-dev/expo-updates-ios-ota-throws-at-launch-loop-republish-before-embedded-rollback). If the screen simply stays white, [the launch-time white screen and crash triage](/en/articles/rork-dev/rork-app-launch-crash-white-screen-fix) is closer.
+
+You don't have to ship all of this at once. I spread it over several releases, in this order:
+
+1. Put `boot-session` on line one of your entry, leave `applyReset` empty, and ship only `reportBootRecovery`
+2. Watch for one release. If nothing comes in, step 1 alone is enough for your app
+3. Split your stores into separate IDs by purpose, then enable steps 1 and 2
+4. Once the recovery wording and an export path are ready, enable steps 3 and 4
+
+Start with the first item in your next update. Seeing from the numbers whether this really happens in your app, before going further, is the one part of the order I don't skip.
