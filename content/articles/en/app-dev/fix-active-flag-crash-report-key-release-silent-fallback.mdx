@@ -5,6 +5,7 @@ category: "app-dev"
 level: "intermediate"
 premium: true
 date: "2026-11-12T22:30"
+updated: "2026-12-22T19:50"
 author: "Rork Lab"
 description: "A fix that worked in debug was silently disabled in release by code shrinking. Record whether each fix is active as a crash-report key and a log line, and confirm it on release day in an Expo Android app."
 tags: ["Expo", "Android", "R8", "Crashlytics", "Release Verification"]
@@ -30,7 +31,7 @@ In case the swap failed, I also added code that restored the original manager. I
 
 In release builds, R8 renames classes and fields to short names. The field I was looking up by name could not be found, so the safety net kicked in and restored the original. The app did not crash. But the fix was not running either, and nothing anywhere reported that.
 
-In debug, R8 does not run, so names stay as written. That is why the fix looked correct during on-device testing.
+In debug, R8 normally does not run, so names stay as written. That is why the fix looked correct during on-device testing.
 
 <table>
   <thead>
@@ -48,7 +49,7 @@ The last row was the real problem. In neither build could I confirm from the out
 
 ## Where the same thing can happen in an Expo project
 
-In an Expo Android project, the gap between debug and release opens the moment you enable shrinking for release. Some projects leave it off by default, so it is worth checking your own settings once.
+In an Expo Android project, the gap between debug and release opens the moment you enable shrinking for release. Shrinking is something you turn on yourself; in `expo-build-properties` the option is `enableMinifyInReleaseBuilds`. Plenty of older posts still use the previous name, `enableProguardInReleaseBuilds`, so check once which one your `app.json` contains.
 
 With shrinking enabled, anything that relies on names becomes fragile:
 
@@ -122,17 +123,25 @@ import com.google.firebase.crashlytics.FirebaseCrashlytics
 /**
  * Record a per-fix "active" flag.
  * - Crashlytics custom key: arrives together with production crashes
+ * - Non-fatal exception: only when the fix steps back, and it needs no crash
  * - logcat (tag FixFlags): for checking a release build locally
  */
 object FixFlags {
     private const val TAG = "FixFlags"
+    private val reported = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    // Only the id goes in the message, so records for one fix group into one issue
+    class FixInactiveException(id: String) : Exception("fix inactive: $id")
 
     fun record(id: String, active: Boolean, detail: String = "") {
         val key = "fix_$id"   // e.g. fix_pager_guard
         try {
-            FirebaseCrashlytics.getInstance().setCustomKey(key, active)
-            if (detail.isNotEmpty()) {
-                FirebaseCrashlytics.getInstance().setCustomKey("${key}_why", detail.take(100))
+            val crashlytics = FirebaseCrashlytics.getInstance()
+            crashlytics.setCustomKey(key, active)
+            crashlytics.setCustomKey("${key}_why", detail.take(100))   // overwrite even when empty, so no stale reason remains
+            if (!active && reported.add(id)) {
+                // send one non-fatal per launch so it arrives even without a crash
+                crashlytics.recordException(FixInactiveException(id))
             }
         } catch (t: Throwable) {
             // never let a recording failure take the app down
@@ -165,23 +174,38 @@ fun installPagerGuard(pager: ViewPager2) {
 
 Put only a short clue such as an exception class name in `detail`. Do not include device details or anything tied to a user.
 
+Two things differ from the version I first published here.
+
+The first is the reason field. I used to write it only when there was a reason. If a fix failed once and then succeeded in the same launch, `fix_pager_guard=true` sat next to a stale "field not resolved", which is a confusing pair to read. Now it is always overwritten, even with an empty string.
+
+The second is how a `false` reaches you. **A key only arrives attached to an event.** If the fix stepped back on a device that happened not to crash, nothing came to me at all. So when a fix steps back, the helper also sends one non-fatal exception per launch. According to [the Firebase documentation](https://firebase.google.com/docs/crashlytics/android/customize-crash-reports), only the eight most recent non-fatals are stored on the device, and they go out the next time the app launches. Sending one every time would push out records you care about more, hence the limit.
+
 ## The same flag for JavaScript-side fixes
 
 Workarounds you add in the React Native layer can be recorded the same way. If you use `@react-native-firebase/crashlytics`, send them as attributes.
 
+Mind the call style. The older `crashlytics().setAttribute(...)` stopped working in version 26: comparing the published packages, the default export that 25.1.0 still had is gone in 26.0.0. The code below follows the type definitions of 27.2.0, current as of December 2026.
+
 ```ts
-import crashlytics from '@react-native-firebase/crashlytics';
+import { getCrashlytics, recordError, setAttributes } from '@react-native-firebase/crashlytics';
+
+const reported = new Set<string>();
 
 /** Record whether a JS-side workaround became active in production */
 export async function recordFix(id: string, active: boolean, detail = '') {
   const key = `fix_${id}`;
+  const why = detail.slice(0, 100);
   try {
-    await crashlytics().setAttribute(key, String(active));
-    if (detail) await crashlytics().setAttribute(`${key}_why`, detail.slice(0, 100));
+    const crashlytics = getCrashlytics();
+    await setAttributes(crashlytics, { [key]: String(active), [`${key}_why`]: why }); // overwrite with an empty reason too
+    if (!active && !reported.has(id)) {
+      reported.add(id);
+      recordError(crashlytics, new Error(`fix inactive: ${id}`), 'FixInactive'); // once per launch, so it arrives even from devices that never crash
+    }
   } catch {
     // ignore recording failures (never block the app)
   }
-  console.info(`[FixFlags] ${key}=${active}`);
+  console.info(`[FixFlags] ${key}=${active} ${why}`);
 }
 
 // Example: apply the workaround outside __DEV__ and record whether it applied
@@ -192,7 +216,9 @@ export function applyListGuard(listRef: { current: unknown }) {
 }
 ```
 
-The point to watch is that the call to `recordFix` does not end up inside `if (__DEV__)`. If the flag itself becomes development-only, production tells you nothing.
+This migration hides a trap that looks a lot like the rest of this story. Bump the package while keeping the old call, and `crashlytics()` throws, the `catch` absorbs it, and the app carries on as if nothing happened. **The mechanism that reports silent fallbacks falls back silently.** That is why the device log line sits outside the `try`: one of the two routes survives.
+
+The other point to watch is that the call to `recordFix` does not end up inside `if (__DEV__)`. If the flag itself becomes development-only, production tells you nothing.
 
 ## Launch release locally and check the flags
 
@@ -213,16 +239,24 @@ read -r _
 LOG="$(adb logcat -d -s FixFlags:I ReactNativeJS:I)"
 FAIL=0
 for id in "$@"; do
-  line="$(printf '%s\n' "$LOG" | grep -E "fix_${id}=" | tail -1 || true)"
-  if [ -z "$line" ]; then
+  lines="$(printf '%s\n' "$LOG" | grep -oE "fix_${id}=(true|false).*" || true)"
+  bad="$(printf '%s\n' "$lines" | grep "^fix_${id}=false" | head -1 || true)"
+  if [ -z "$lines" ]; then
     echo "NG  fix_${id}: no record found (the call may not be in the release build)"; FAIL=1
-  elif printf '%s' "$line" | grep -q "fix_${id}=true"; then
-    echo "OK  fix_${id}"
+  elif [ -n "$bad" ]; then
+    echo "NG  ${bad}"; FAIL=1   # any false fails; do not judge by the last line alone
   else
-    echo "NG  fix_${id}: ${line##*FixFlags*: }"; FAIL=1
+    echo "OK  fix_${id}  ($(printf '%s\n' "$lines" | wc -l | tr -d ' ') recorded)"
   fi
 done
 exit "$FAIL"
+```
+
+The script asks "was there ever a `false`?" rather than "is the last line `true`?". On a screen with two pagers, the first can step back and the second succeed, and judging by the last line would pass that. I fed both versions a sample log: my earlier script printed `OK`, and this one stopped it.
+
+```text
+NG  fix_pager_guard=false field not resolved
+OK  fix_list_guard  (1 recorded)
 ```
 
 `adb logcat -s` filters by tag. React Native's `console` output normally appears in logcat under the `ReactNativeJS` tag. If your release setup strips `console`, it will not appear, so check the JS-side flags through the crash-report attributes instead.
@@ -231,7 +265,9 @@ You can build with `npx expo run:android --variant release`. Passing this script
 
 ## How to read the keys in production
 
-After release, open an event for any remaining exception and look at its keys. There are only a few readings.
+After release, first look for a `FixInactiveException` issue. If one exists, you know some devices are stepping back without waiting for a crash.
+
+Then open an event for any remaining exception and look at its keys. There are only a few readings.
 
 <table>
   <thead>
@@ -240,7 +276,9 @@ After release, open an event for any remaining exception and look at its keys. T
   <tbody>
     <tr><td>fix_pager_guard = true</td><td>The fix is active, and it still crashed</td><td>Look for another path the fix does not cover</td></tr>
     <tr><td>fix_pager_guard = false</td><td>The fix stepped back</td><td>Fix the lookup failure using the _why value</td></tr>
-    <tr><td>No key</td><td>An older version without the fix, or a crash before the flag was written</td><td>Check the version and where the flag is written</td></tr>
+    <tr><td>No key (older version)</td><td>It happened on a version without the fix</td><td>Filter by version and let the update spread</td></tr>
+    <tr><td>No key (new version)</td><td>It crashed before the flag was written, or recording itself is failing</td><td>Check where the flag is written, and whether <code>FixFlags</code> shows up in the device log</td></tr>
+    <tr><td>A mix of true and false</td><td>Some models or OS versions step back</td><td>Filter to the false side and look for what those devices share</td></tr>
   </tbody>
 </table>
 
@@ -262,7 +300,7 @@ If a library update adds another field of the same type, type-based lookup becom
 
 ### Too many keys
 
-Crashlytics limits how many custom keys you can set. Keep one key per fix (plus one for the reason), and remove flags that have served their purpose in the next version. When you remove one, leaving a single line in the changelog saying why saves you from hunting for the same flag later.
+Crashlytics stores up to 64 key-value pairs, each up to 1 kB, and drops anything beyond that. Attributes set from JavaScript share the same allowance. Keep one key per fix (plus one for the reason), and remove flags that have served their purpose in the next version. When you remove one, leaving a single line in the changelog saying why saves you from hunting for the same flag later.
 
 ### Reading true as "fixed"
 
@@ -270,9 +308,45 @@ A flag only says the fix was applied. Whether the problem is solved depends on w
 
 ## The first thing to do tomorrow
 
-There are only three steps.
+Start by letting a script find the places that step back in silence. This one lists `catch` blocks that are empty or contain only a comment. It needs nothing but Node.
 
-1. Find just one place in your project where you wrote "fall back if it fails" or "do nothing if it is not found".
+```js
+// find-silent-fallback.mjs — list every catch that steps back without telling anyone
+// Usage: node find-silent-fallback.mjs modules plugins src
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, extname } from "node:path";
+
+const EXT = new Set([".kt", ".java", ".ts", ".tsx", ".js", ".mjs"]);
+const SKIP = new Set(["node_modules", "build", ".git", "Pods"]);
+// Matches empty or comment-only catch blocks, plus .catch(() => {})
+const PATTERNS = [
+  /catch\s*(?:\([^)]*\))?\s*\{(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*\}/g,
+  /\.catch\(\s*\(?[\w\s:]*\)?\s*=>\s*(?:\{\s*\}|undefined|null)\s*\)/g,
+];
+
+function* walk(p) {
+  if (statSync(p).isFile()) { if (EXT.has(extname(p))) yield p; return; }
+  for (const n of readdirSync(p)) if (!SKIP.has(n)) yield* walk(join(p, n));
+}
+
+let n = 0;
+for (const root of process.argv.slice(2)) {
+  for (const file of walk(root)) {
+    const text = readFileSync(file, "utf8");
+    for (const re of PATTERNS) for (const m of text.matchAll(re)) {
+      n++;
+      console.log(`${file}:${text.slice(0, m.index).split("\n").length}  ${m[0].replace(/\s+/g, " ").slice(0, 60)}`);
+    }
+  }
+}
+console.log(`\n${n} found. For each one, decide whether stepping back silently is really fine`);
+```
+
+On my sample files it caught an empty `catch`, one holding only `/* ignore */`, and `.catch(() => {})`, and it left alone the ones that log or report. It does not see `return null` fallbacks or `runCatching`, so the list is not complete. Nor is the goal to bring the count to zero. It is a starting point for separating the places that may stay silent from the ones that should speak up.
+
+After that there are only three steps.
+
+1. From the list, pick just one place that means "fall back if it fails" or "do nothing if it is not found".
 2. Add a line that writes a flag in both that branch and the success branch.
 3. Launch a release build once and check that `true` appears in the log.
 
