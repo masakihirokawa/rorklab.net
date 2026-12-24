@@ -35,16 +35,20 @@ export function seoTitle(title: string, locale: string): string {
     if (head.length <= Math.round(max * 1.25)) return head;
   }
 
-  // 2) 句読点で切る
-  const window = t.slice(0, max + 1);
-  const marks = ja ? ["、", "，", "。", " "] : [", ", " – ", " ", ":"];
-  let best = -1;
-  for (const m of marks) best = Math.max(best, window.lastIndexOf(m));
-  const floor = Math.round(max * 0.55);
-  if (best >= floor) return balanceBrackets(t.slice(0, best).replace(/[\s、,，。:：]+$/, ""));
-
-  // 3) 切れ目が無ければ末尾を省略
-  return balanceBrackets(t.slice(0, max - 1)) + "…";
+  // 2) 文の終わり（。／. ? !）があれば最初の一文までを使う
+  //    2026-12-11: 語の途中や読点・空白で切ると「…, Suspect」「adjustsFontSizeToFit」のように
+  //    文として成り立たない題名になり、主題の語も落ちていた。切れ目の無い題名は元のまま出す（表示の省略は検索エンジンに任せる）
+  const enders = ja ? ["。"] : [". ", "? ", "! "];
+  let end = -1;
+  for (const e of enders) {
+    const i = t.indexOf(e);
+    if (i >= minHead && (end === -1 || i < end)) end = i;
+  }
+  if (end !== -1) {
+    const head = balanceBrackets(t.slice(0, end).trim());
+    if (head.length >= minHead && head.length <= Math.round(max * 1.6)) return head;
+  }
+  return t;
 }
 
 export function seoDescription(description: string, locale: string): string {
