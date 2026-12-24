@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "EXPO59 — Expo の npm は 12/22 に next が 59.0.6、latest が 58.1.5 になりました",
+    "EXPO59 — Expo の npm は next が 59.0.7、latest が 58.1.5 です。SDK 59 はまだ beta です",
     "MCP — Claude や ChatGPT に rork.com/mcp をつなぐと、ストア審査で気をつける規約を確かめられます",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り8日、アプリ内 AI 機能の月額の見直しを",
-    "AUDIO — Android の AudioPlaylist が、再生エラーのあと play() で再開しない、という報告が出ています",
-    "PREVIEW — 高解像度の画像を待つ間は、小さな下絵を先に出して入れ替えると単色の画面を見せずに済みます",
-    "NEW — 新着：OTA 更新のあと iOS だけ起動のたびに落ちるとき",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り6日、アプリ内 AI 機能の月額の見直しを",
+    "DEVICE — 一部の Android 12 端末で、expo-device を入れたアプリが起動直後に落ちる、という報告が出ています",
+    "DUO — iPhone Duo は閉じた画面の縦が短めです。下のほうのボタンが押せるか、早めに確かめておくと安心です",
+    "NEW — 新着：入れ直した購入者に「復元」を押させない起動処理を StoreKit 2 で作る",
   ],
   en: [
-    "EXPO59 — On npm, Expo moved to 59.0.6 on next and 58.1.5 on latest on 12/22",
+    "EXPO59 — On npm, Expo next is now 59.0.7 while latest stays at 58.1.5. SDK 59 is still in beta",
     "MCP — Connect rork.com/mcp to Claude or ChatGPT to check which store review rules apply to your app",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 8 days left to recheck in-app AI costs",
-    "AUDIO — A developer reports AudioPlaylist.play() doing nothing on Android after a playback error",
-    "PREVIEW — While a full-size image loads, show a small preview first so users never stare at a blank color",
-    "NEW — New: When iOS crashes on every launch after an OTA update",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 6 days left to recheck in-app AI costs",
+    "DEVICE — A developer reports apps using expo-device crashing at launch on some Android 12 phones",
+    "DUO — iPhone Duo's closed screen is short. Check early that buttons near the bottom can still be tapped",
+    "NEW — New: Paying users shouldn't need the Restore button after a reinstall",
   ]
 };
 
