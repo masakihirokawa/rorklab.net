@@ -280,9 +280,22 @@ export default async function ArticlePage({ params }: Props) {
             {catInfo?.icon} {CATEGORY_LABELS[locale]?.[category] || category}
           </span>
           <span style={{ fontSize: 11, color: "var(--text-faint)" }}>/</span>
-          <span style={{ fontSize: 12, color: "var(--text-faint)", fontFamily: "var(--font-dm-mono), 'DM Mono', monospace" }}>
+          <time
+            dateTime={toIsoJst(article.meta.date)}
+            style={{ fontSize: 12, color: "var(--text-faint)", fontFamily: "var(--font-dm-mono), 'DM Mono', monospace" }}
+          >
             {article.meta.date?.split("T")[0]}
-          </span>
+          </time>
+          {/* 2026-12-24: 加筆日を本文にも出し、JSON-LD の dateModified と一致させる */}
+          {article.meta.updated && article.meta.updated.split("T")[0] !== article.meta.date?.split("T")[0] ? (
+            <time
+              dateTime={toIsoJst(article.meta.updated)}
+              style={{ fontSize: 12, color: "var(--text-faint)", fontFamily: "var(--font-dm-mono), 'DM Mono', monospace" }}
+            >
+              {locale === "ja" ? "更新 " : "Updated "}
+              {article.meta.updated.split("T")[0]}
+            </time>
+          ) : null}
           <LevelBadge
             level={article.meta.level}
             label={LEVEL_LABELS[locale]?.[article.meta.level] || article.meta.level}

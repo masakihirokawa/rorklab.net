@@ -1,5 +1,5 @@
 import { seoTitleFor, seoDescription } from "@/lib/seo-text";
-import { getBlogPost, getBlogContent, getBlogPosts } from "@/lib/content";
+import { getBlogPost, getBlogContent, getBlogPosts, toIsoJst } from "@/lib/content";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { siteOgImage } from "@/lib/og";
@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       title: post.meta.title,
       description: post.meta.description,
       type: "article",
-      publishedTime: post.meta.date,
+      publishedTime: toIsoJst(post.meta.date),
       images: [{ url: siteOgImage(locale), width: 1200, height: 630, alt: post.meta.title, type: "image/png" }],
     },
     alternates: {
@@ -76,7 +76,7 @@ export default async function BlogPostPage({ params }: Props) {
       {/* Meta */}
       <div style={{ marginBottom: 8 }}>
         <time
-          dateTime={post.meta.date?.split("T")[0]}
+          dateTime={toIsoJst(post.meta.date)}
           style={{
             fontFamily: "var(--font-dm-mono), 'DM Mono', monospace",
             fontSize: 12,
@@ -140,7 +140,13 @@ export default async function BlogPostPage({ params }: Props) {
             "@type": "BlogPosting",
             headline: post.meta.title,
             description: post.meta.description,
-            datePublished: post.meta.date,
+            datePublished: toIsoJst(post.meta.date),
+            dateModified: toIsoJst(post.meta.date),
+            inLanguage: locale,
+            mainEntityOfPage: {
+              "@type": "WebPage",
+              "@id": locale === "ja" ? `https://rorklab.net/blog/${slug}` : `https://rorklab.net/en/blog/${slug}`,
+            },
             author: {
               "@type": "Person",
               name: "Masaki Hirokawa",
