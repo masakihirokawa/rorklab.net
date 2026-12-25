@@ -5,7 +5,7 @@ category: "rork-dev"
 level: "advanced"
 premium: true
 date: "2026-05-03T11:30"
-updated: "2026-10-15T19:40"
+updated: "2026-12-25T19:51"
 author: "Rork Lab"
 description: "A Sign in with Apple button that only lives on the client tends to fray on the server before it ever fails review. This guide builds the rest on Cloudflare Workers: a server-issued nonce, ID token verification, prompt authorizationCode exchange, an account deletion flow that revokes properly, and Apple's server-to-server notifications."
 tags: ["Sign in with Apple", "Authentication", "JWT", "App Store Review", "Cloudflare Workers"]
@@ -20,6 +20,8 @@ Dropping in the button takes ten minutes. Verifying the ID token on the server, 
 
 Here we'll use `expo-apple-authentication` on the client and Cloudflare Workers (Hono and D1) on the server, and walk through nonce issuance, ID token verification, `authorizationCode` exchange, a deletion flow that revokes, and Apple's notifications. The same ideas carry over to Vercel Edge Functions or AWS Lambda.
 
+New iPhone apps in Rork are Swift now, so read the client code here as being for an existing Expo project. The server side (Step 1, and Step 3 onward) works the same way for a Swift app. If you're deciding what to do with an Expo project, I laid that out in [Rork no longer creates Expo projects: keep yours, or rebuild in SwiftUI?](/articles/rork-basics/rork-expo-no-longer-new-keep-or-rebuild-swiftui)
+
 ## What review actually looks at
 
 Rejection notes are rarely uniform, and you often end up working out for yourself what was missing. Let me pin down the relevant guidelines first. The wording gets revised, so please check the current App Store Review Guidelines before you rely on any paraphrase here.
@@ -28,7 +30,7 @@ Rejection notes are rarely uniform, and you often end up working out for yoursel
 - **5.1.1(v) (Account deletion)**: If your app lets people create an account, it must let them delete it from inside the app. This has been mandatory since June 30, 2022, and for Sign in with Apple users it also expects you to revoke their tokens through the Sign in with Apple REST API when deletion starts. As far as I know there is no numeric rule such as "within three taps"; the standard is that the entry point is easy to find
 - **ID token verification**: Apple's documentation lays out a procedure for verifying the JWS signature and claims on your server. Trusting values the client hands you and writing them straight into your database skips that procedure
 
-One more practical note: `expo-apple-authentication` is awkward to test in Expo Go and needs the native entitlement. Turn on `ios.usesAppleSignIn` in `app.json`, enable Sign in with Apple on the App ID in Apple Developer, and rebuild your development client. I've written up that rebuild in the [Expo Dev Client setup guide](/articles/rork-dev/rork-expo-dev-client-native-module-setup-guide).
+One more practical note: test in a development build. `expo-apple-authentication` does run in Expo Go, but the identifiers you get back aren't your app's, so the `aud` check on your server will fail. Turn on `ios.usesAppleSignIn` in `app.json`, enable Sign in with Apple on the App ID in Apple Developer, and rebuild your development client. I've written up that rebuild in the [Expo Dev Client setup guide](/articles/rork-dev/rork-expo-dev-client-native-module-setup-guide).
 
 ## The big picture: four layers, five values
 
@@ -561,6 +563,22 @@ When the revoke returns `invalid_client`, suspect the combination of the key you
 
 Users can unlink your app without going through it, by opening Sign in with Apple in the iPhone settings and stopping the app there. If your server never hears about it, that `refresh_token` just sits there, no longer usable.
 
+There are four kinds of notification, and an earlier version of this article got one name wrong. The event for a deleted Apple ID is **`account-deleted`**, not `account-delete`. One missing letter, no error, and the notification slides right past you. If you used that code, please fix this line first.
+
+<table>
+<thead>
+<tr><th>Type</th><th>What happened</th><th>What your server does</th></tr>
+</thead>
+<tbody>
+<tr><td><code>consent-revoked</code></td><td>The user unlinked your app</td><td>Discard the token, stop sessions, start deletion</td></tr>
+<tr><td><code>account-deleted</code></td><td>The user deleted their Apple ID</td><td>The same. Native apps get no revocation notice for this, so the server event is what you rely on</td></tr>
+<tr><td><code>email-disabled</code></td><td>Forwarding from the private address was turned off</td><td>Stop sending to that address</td></tr>
+<tr><td><code>email-enabled</code></td><td>Forwarding was turned back on</td><td>You may send again</td></tr>
+</tbody>
+</table>
+
+Since January 1, 2026, developers based in the Republic of Korea [must provide this endpoint](https://developer.apple.com/news/?id=j9zukcr6) when they register or update a Services ID. Elsewhere it's optional, though Apple's developer support encourages everyone to add it.
+
 If you register a server-to-server notification endpoint in Apple Developer, events such as a change to email forwarding, a consent revocation, or an Apple ID deletion arrive as a signed JWT.
 
 ```ts
@@ -568,29 +586,46 @@ If you register a server-to-server notification endpoint in Apple Developer, eve
 import { jwtVerify } from "jose";
 import { APPLE_JWKS, ACCEPTED_AUDIENCES } from "../auth/verify-apple";
 
+type SiwaEvent = {
+  type: "email-enabled" | "email-disabled" | "consent-revoked" | "account-deleted";
+  sub: string;
+};
+
 app.post("/webhooks/apple/siwa", async (c) => {
-  const { payload } = await c.req.json<{ payload: string }>();
-  const { payload: claims } = await jwtVerify(payload, APPLE_JWKS, {
-    issuer: "https://appleid.apple.com",
-    audience: ACCEPTED_AUDIENCES,
-  });
+  let event: SiwaEvent;
+  try {
+    const { payload } = await c.req.json<{ payload: string }>();
+    const { payload: claims } = await jwtVerify(payload, APPLE_JWKS, {
+      issuer: "https://appleid.apple.com",
+      audience: ACCEPTED_AUDIENCES,
+    });
+    // Apple's docs show an object; handle a JSON string as well
+    event = (typeof claims.events === "string" ? JSON.parse(claims.events) : claims.events) as SiwaEvent;
+  } catch {
+    return c.body(null, 400); // reject anything whose signature doesn't check out
+  }
 
-  // events is a JSON string; confirm the exact shape against a real delivery
-  const event = JSON.parse(claims.events as string) as { type: string; sub: string };
-
-  if (event.type === "consent-revoked" || event.type === "account-delete") {
-    await c.env.DB.prepare(
-      "UPDATE users SET apple_refresh_token_enc = NULL WHERE apple_sub = ?1"
-    )
-      .bind(event.sub)
-      .run();
-    // Invalidate that user's sessions here (to match your own session design)
+  switch (event.type) {
+    case "consent-revoked":
+    case "account-deleted":
+      // Written so that repeated deliveries change nothing
+      await c.env.DB.prepare(
+        "UPDATE users SET status = 'pending_deletion', apple_refresh_token_enc = NULL WHERE apple_sub = ?1"
+      ).bind(event.sub).run();
+      break;
+    case "email-enabled":
+    case "email-disabled":
+      break; // if you track whether email can be sent, update it here
+    default:
+      console.warn("siwa_unknown_event", (event as { type: string }).type); // don't drop unknown types silently
   }
   return c.body(null, 200);
 });
 ```
 
-What to do with the data after an `account-delete` event depends on your privacy policy. Discarding the token and stopping sessions is common to every design.
+Rows marked `pending_deletion` are cleaned up by the scheduled job from Step 6. The token is already gone, so the job skips the revoke and goes straight to deletion. Apple's [technote TN3194](https://developer.apple.com/documentation/technotes/tn3194-handling-account-deletions-and-revoking-tokens-for-sign-in-with-apple) asks for the same thing: once access is revoked, delete the user's data and token, and return the app to its signed-out state. If someone can also sign in another way, decide together with Step 8 whether their data should go too.
+
+Developers have reported receiving the same `account-deleted` event again and again, and Apple's advice in the forums is to expect duplicates. The code above gives the same result however many times it runs.
 
 The app can help too, by checking the state at each launch. It uses the `apple_user` value saved in Step 2.
 
@@ -601,9 +636,13 @@ import * as SecureStore from "expo-secure-store";
 export async function ensureAppleCredentialStillValid(): Promise<boolean> {
   const user = await SecureStore.getItemAsync("apple_user");
   if (!user) return true; // signed in some other way
-  const state = await AppleAuthentication.getCredentialStateAsync(user);
-  const S = AppleAuthentication.AppleAuthenticationCredentialState;
-  return state === S.AUTHORIZED; // REVOKED / NOT_FOUND means sign out
+  try {
+    const state = await AppleAuthentication.getCredentialStateAsync(user);
+    const S = AppleAuthentication.AppleAuthenticationCredentialState;
+    return state !== S.REVOKED && state !== S.NOT_FOUND; // either of these means sign out
+  } catch {
+    return true; // always throws in the simulator; don't sign people out over a hiccup
+  }
 }
 ```
 
@@ -647,13 +686,14 @@ What you keep is only which stage failed and how. The values of tokens and nonce
 
 ## Step 10: Scenarios to run before you ship
 
-Some behavior only shows up on TestFlight or a real device, so "it worked in the simulator" is an entrance, not an exit. Run these five in order before release.
+Some behavior only shows up on TestFlight or a real device, so "it worked in the simulator" is an entrance, not an exit. Run these six in order before release.
 
 1. Sign in with a never-before-used Apple ID (with email hidden) and confirm a user is created with an empty email
 2. Sign out, sign back in with the same Apple ID, and confirm the user resolves by `sub` with no duplicate
 3. Run account deletion and confirm the row is gone from your database and the app has disappeared from the Sign in with Apple list on the device
 4. Sign in again with the same Apple ID after deletion and confirm a new user is created. The `sub` is the same value, but the authorization counts as a first one again
 5. Make the revoke fail on purpose (break the key temporarily) and confirm the row stays `pending_deletion` and the Cron retry carries it through to deletion
+6. Unlink the app from the iPhone settings, and confirm `consent-revoked` reaches your server and that user's sessions stop
 
 ## Step 11: How the screen should look for 4.8
 
@@ -673,6 +713,24 @@ The implementation for passing review ends here. What follows are the things tha
 - **Generate `client_secret` per call**: The day a pre-made JWT expires, the exchange and the revoke stop at the same time. Because the cause doesn't look like it lives in the app, tracing it tends to eat time
 - **Delete in two phases**: Trying to finish in one transaction produces an inconsistency whenever the revoke fails, where Apple's link remains and only your user data is gone
 - **Private relay email arrives only from registered senders**: Register your sending domains or addresses under "Sign in with Apple for Email Communication" in Apple Developer, and set up SPF and the rest to match. Duplicate important notices as in-app messages for the times email doesn't land
+
+## When it doesn't work
+
+Start from the message you're seeing.
+
+<table>
+<thead>
+<tr><th>Symptom</th><th>Likely cause</th><th>How to check</th><th>Fix</th></tr>
+</thead>
+<tbody>
+<tr><td><code>invalid_client</code></td><td>Key, Team ID, and <code>clientId</code> don't belong together, or <code>client_secret</code> expired</td><td>Compare <code>iss</code>, <code>sub</code>, and <code>kid</code> in the JWT with the developer portal</td><td>Bundle ID for native, Services ID for web; generate the secret per call</td></tr>
+<tr><td><code>invalid_grant</code></td><td>The <code>authorizationCode</code> expired or was used twice</td><td>Time from receipt to exchange, and any resends</td><td>Exchange before responding; block double taps</td></tr>
+<tr><td><code>nonce_mismatch</code></td><td>Raw and hashed values swapped, or hex vs Base64</td><td>Length of the claim (SHA-256 in hex is 64 characters)</td><td>Hash goes to Apple, raw value goes to your server</td></tr>
+<tr><td><code>aud</code> is wrong only in Expo Go</td><td>The identifier isn't your app's</td><td>Look at <code>aud</code> in the token</td><td>Test in a development build</td></tr>
+<tr><td><code>getCredentialStateAsync</code> always fails</td><td>You're in the simulator</td><td>Run the same code on a device</td><td>Don't sign out on an exception</td></tr>
+<tr><td>The name is always empty</td><td>Not the first authorization</td><td>Is the app still listed in the iPhone settings?</td><td>Unlink it and try again; let sign-up pass with an empty name</td></tr>
+</tbody>
+</table>
 
 ## Common mistakes
 
