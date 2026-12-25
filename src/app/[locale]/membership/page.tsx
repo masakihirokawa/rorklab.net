@@ -19,12 +19,12 @@ const MEMBERSHIP_PER_PAGE = 30;
 
 const META = {
   ja: {
-    title: "メンバーシップ — Rork Lab",
+    title: "メンバーシップ",
     description:
       `Rork Lab メンバーシップにご登録いただくと、実装コード付きの上級ガイドやプレミアム記事が読み放題になります。月額の Pro プラン（${PRICES.ja.pro}）と、一度のお支払いで永久にアクセスできる Premium プラン（${PRICES.ja.premium}）をご用意しています。`,
   },
   en: {
-    title: "Membership — Rork Lab",
+    title: "Membership",
     description:
       `Get unlimited access to advanced guides with production-ready code. Choose from Pro (${PRICES.en.pro}) or Premium (${PRICES.en.premium} lifetime).`,
   },

@@ -14,9 +14,9 @@ const META: Record<string, { title: string; description: string }> = {
       "Rork と Rork Max の初心者から上級者までを対象にした日本語ナレッジベースです。基本機能の使い方、React Native や Expo との開発ツール連携、Gemini・Claude などの AI 統合、App Store 公開と収益化まで、実践的な記事を日々更新しています。",
   },
   en: {
-    title: "Rork Lab — Rork Max Knowledge Base",
+    title: "Rork Lab — Independent Guides to Rork and Rork Max",
     description:
-      "Comprehensive knowledge base for Rork Max, the AI-powered mobile app builder. From getting started to advanced topics — guides, tutorials, and integrations.",
+      "Independent guides to Rork and Rork Max, the AI mobile app builder: pricing notes, hands-on reviews, Expo and React Native fixes, and App Store publishing.",
   },
 };
 

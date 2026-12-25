@@ -43,7 +43,7 @@ const dmMono = localFont({
 
 const LOCALE_TITLES: Record<string, string> = {
   ja: "Rork Lab — Rork Max 日本語ナレッジベース",
-  en: "Rork Lab — Rork Max Knowledge Base",
+  en: "Rork Lab — Independent Guides to Rork and Rork Max",
 };
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
@@ -83,8 +83,15 @@ export default async function LocaleLayout({
               name: "Rork Lab",
               url: "https://rorklab.net",
               logo: "https://rorklab.net/icon-512.png",
-              description: "Rork / Rork Max の実践ガイド＆ナレッジベース",
-              founder: { "@type": "Person", name: "Masaki Hirokawa", url: "https://dolice.net" },
+              description: locale === "ja" ? "Rork / Rork Max の実践ガイド＆ナレッジベース" : "Practical guides and notes on Rork and Rork Max",
+              founder: {
+                "@type": "Person",
+                "@id": "https://rorklab.net/about#person",
+                name: "Masaki Hirokawa",
+                alternateName: "廣川政樹",
+                url: "https://dolice.net",
+                sameAs: ["https://dolice.net", "https://x.com/dolice", "https://www.instagram.com/dolice/", "https://www.youtube.com/@dolice.masakihirokawa", "https://note.com/dolice", "https://www.linkedin.com/in/dolice/"],
+              },
               sameAs: ["https://dolice.net"],
             }),
           }}
