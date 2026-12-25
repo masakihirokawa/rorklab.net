@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "EXPO59 — Expo の npm は next が 59.0.7、latest が 58.1.5 です。SDK 59 はまだ beta です",
+    "EXPO59 — Expo SDK 59 の安定版は1月上旬の予定です。新規の iOS プロジェクトは SwiftPM が既定になります",
     "MCP — Claude や ChatGPT に rork.com/mcp をつなぐと、ストア審査で気をつける規約を確かめられます",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り6日、アプリ内 AI 機能の月額の見直しを",
-    "DEVICE — 一部の Android 12 端末で、expo-device を入れたアプリが起動直後に落ちる、という報告が出ています",
-    "DUO — iPhone Duo は閉じた画面の縦が短めです。下のほうのボタンが押せるか、早めに確かめておくと安心です",
-    "NEW — 新着：入れ直した購入者に「復元」を押させない起動処理を StoreKit 2 で作る",
+    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り5日、アプリ内 AI 機能の月額の見直しを",
+    "UPLOAD — Expo の fetch で写真を送ると FormDataPart のエラーで止まる、という報告。File で渡すと通るそうです",
+    "NEW — 新着：1月から Gemini 3.8 Flash の単価は2倍。同じ上限額だと月の半ばで止まります",
+    "APPLE — Apple に個人で登録すると、ストアの販売者名は本名になります。法人は D-U-N-S 番号が必要です",
   ],
   en: [
-    "EXPO59 — On npm, Expo next is now 59.0.7 while latest stays at 58.1.5. SDK 59 is still in beta",
+    "EXPO59 — Expo plans to ship SDK 59 stable in early January, with SwiftPM as the default for new iOS projects",
     "MCP — Connect rork.com/mcp to Claude or ChatGPT to check which store review rules apply to your app",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 6 days left to recheck in-app AI costs",
-    "DEVICE — A developer reports apps using expo-device crashing at launch on some Android 12 phones",
-    "DUO — iPhone Duo's closed screen is short. Check early that buttons near the bottom can still be tapped",
-    "NEW — New: Paying users shouldn't need the Restore button after a reinstall",
+    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 5 days left to recheck in-app AI costs",
+    "UPLOAD — Photo uploads failing with a FormDataPart error in Expo's fetch? A developer reports that passing a File fixes it",
+    "NEW — New: Gemini 3.8 Flash doubles in price in January, so the same spend cap runs out mid-month",
+    "APPLE — Enroll with Apple as an individual and your legal name is the seller name. Organizations need a D-U-N-S Number",
   ]
 };
 
