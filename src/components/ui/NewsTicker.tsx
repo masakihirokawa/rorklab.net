@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "EXPO59 — Expo SDK 59 の安定版は1月上旬の予定です。新規の iOS プロジェクトは SwiftPM が既定になります",
-    "MCP — Claude や ChatGPT に rork.com/mcp をつなぐと、ストア審査で気をつける規約を確かめられます",
-    "PRICE — Gemini 3.8・3.7・3.6 Flash の導入価格は 12/31 まで。残り5日、アプリ内 AI 機能の月額の見直しを",
-    "UPLOAD — Expo の fetch で写真を送ると FormDataPart のエラーで止まる、という報告。File で渡すと通るそうです",
-    "NEW — 新着：1月から Gemini 3.8 Flash の単価は2倍。同じ上限額だと月の半ばで止まります",
-    "APPLE — Apple に個人で登録すると、ストアの販売者名は本名になります。法人は D-U-N-S 番号が必要です",
+    "EXPO59 — Expo SDK 59 の安定版は1月上旬の予定です。試すときは、公開中のアプリと別のブランチに分けておくと安心です",
+    "YEARLY — Rork の有料プランは年払いを選べます。料金は約10か月分、クレジットはこれまでどおり毎月の補充です",
+    "STUDENT — Swift Student Challenge 2027 の受付は 2/8 から 2/28 まで。開始まで残り43日です",
+    "REVIEW — 購読つきのアプリが、ストアの説明文に利用規約のリンクが無くて審査で戻された、という記録が出ています",
+    "NEW — 新着：1/1 から Gemini 3.8 Flash の単価は2倍。同じ上限額だと月の半ばで止まります",
+    "VIDEO — Android の expo-video で繰り返し再生の通信量が増え続けるときは、useCaching を入れると止まるそうです",
   ],
   en: [
-    "EXPO59 — Expo plans to ship SDK 59 stable in early January, with SwiftPM as the default for new iOS projects",
-    "MCP — Connect rork.com/mcp to Claude or ChatGPT to check which store review rules apply to your app",
-    "PRICE — Gemini 3.8, 3.7 and 3.6 Flash intro pricing ends 12/31. 5 days left to recheck in-app AI costs",
-    "UPLOAD — Photo uploads failing with a FormDataPart error in Expo's fetch? A developer reports that passing a File fixes it",
-    "NEW — New: Gemini 3.8 Flash doubles in price in January, so the same spend cap runs out mid-month",
-    "APPLE — Enroll with Apple as an individual and your legal name is the seller name. Organizations need a D-U-N-S Number",
+    "EXPO59 — Expo plans to ship SDK 59 stable in early January. Try it on a separate branch from your live app",
+    "YEARLY — Paid Rork plans can now be billed yearly for about ten months' price. Credits still refill monthly",
+    "STUDENT — The Swift Student Challenge 2027 takes submissions from 2/8 to 2/28. It opens in 43 days",
+    "REVIEW — A developer's subscription app was sent back because its App Store description had no terms of use link",
+    "NEW — New: Gemini 3.8 Flash doubles in price on 1/1, so the same spend cap runs out mid-month",
+    "VIDEO — Looping video using endless data in expo-video on Android? A developer reports that useCaching stops it",
   ]
 };
 
