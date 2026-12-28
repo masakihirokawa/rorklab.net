@@ -5,683 +5,610 @@ category: "rork-dev"
 level: "advanced"
 premium: true
 date: "2026-04-23T11:15"
-updated: "2026-10-31T18:40"
+updated: "2026-12-28T19:50"
 author: "Rork Lab"
-description: "Put Notion behind your Rork app. Pick the right auth model, render Notion blocks safely, survive the 1-hour image URL expiry, and stay under the API rate limit — a production-grade walkthrough."
-tags: ["Notion API", "Rork", "CMS", "OAuth", "React Native", "Caching", "Rate Limiting"]
+description: "Write in Notion, read in your Rork app. Handles the 2026-12-01 API change that empties list columns, serves images through signed URLs, keeps drafts from leaking, and budgets for 180 requests a minute, with code I ran."
+tags: ["Notion API", "Rork", "CMS", "React Native", "Cloudflare Workers", "Caching", "Rate Limiting"]
 highlights:
-  - "You'll settle the infamous '1-hour image URL expiry' with a proxy pattern that pairs short-TTL edge caching and signed URL refresh — no more broken images the day after launch"
-  - "You'll learn where Internal Integration Tokens end and public OAuth begins, so you can start personal and scale to multi-workspace without rewriting your auth layer"
-  - "You'll build a type-safe block renderer that survives Notion adding new block types tomorrow, turning your CMS into a reliable content pipeline rather than a weekly fire drill"
+  - "You can now get ahead of the 2026-12-01 Notion API change that drops list columns, with a server that passes the data source ID and filter_properties correctly"
+  - "You can now replace image URLs that expire in an hour with signed URLs of your own, cache them for a long time, and close the hole that exposes images from drafts"
+  - "You can now stop Notion's block format at the server, so new block types can't crash the app and Swift, Kotlin, or React Native screens all read the same JSON"
 ---
-I fixed a typo in an article, reopened the app, and the old sentence was still there. That was my first evening with Notion behind an app, and the cause wasn't Notion — it was that I'd started building without deciding what gets cached and for how long.
+I fixed a typo in an article, reopened the app, and the old sentence was still there. That was my first evening with Notion behind an app. The cause was caching, or more precisely me: I'd started building without deciding what gets stored, and for how long.
 
-When a Rork-built app starts to feel like it needs actual articles, recipes, or lessons behind it, the backend question shows up uninvited. Firestore feels heavy to wire up from scratch. Supabase adds infrastructure you now have to think about. Sanity or Contentful are wonderful, but they might outclass a small project in ways you can feel in your wallet. I've been putting Notion behind exactly these "right-sized" apps, and it holds up better than you might expect.
+Notion's appeal as a CMS is practical. Anyone can use the editor, and titles, bodies, and publish flags are just columns. Write in Notion, read in the app you built with Rork. For an indie developer running the whole "write, fix, ship" loop alone, that's a comfortable split.
 
-Notion's appeal is almost embarrassingly practical. Writers can edit in a tool they already know. Titles, bodies, tags, and publish flags fall out of a database without you designing anything. Write in Notion, read in Rork — that split cuts friction out of the "write, fix, ship" loop that indie developers live and die by.
+The catch is that Notion's API wasn't designed as a CMS. Four habits matter in production:
 
-That said, Notion's API has three quirks you absolutely want to know before shipping. **Image URLs expire after one hour, the API has a rate limit you will notice eventually, and page content comes back as a peculiar array of blocks.** Miss any of those and the version of your app that launched just fine on Monday will greet you on Friday with "the images are gone" reports from confused readers.
+- From version 2026-12-01, lists return **nothing but the title** unless you name the columns
+- URLs for images hosted in Notion **expire after an hour**
+- On most plans you get **180 requests a minute**
+- Bodies come back as an array of blocks, and **child pages are mixed in with the same shape**
 
-This guide walks through using Notion as the CMS for a Rork-generated React Native app, including the places I tripped in production. I'd rather show you something that still works in week two than a tidy sample that doesn't.
+All four can be absorbed on the server. The app never sees Notion's format. Once I drew that line, I stopped wondering where a fix belonged.
 
-## Three questions to settle before you put Notion behind your app
+## Is your app a good fit for Notion?
 
-Before wiring anything, clarify three things about your app. It saves design regret later.
-
-**1. Read-only, or read-write?** Blogs, news, recipes — anywhere "I write, readers read" — are a clean fit. If you need user-submitted content, Notion is the wrong tool. The API supports writes, but funneling strangers' content into your own workspace is an operational mess. Supabase or Firestore are much saner there.
-
-**2. One language, or many?** For multilingual apps you have two shapes: one row per language (with a `locale` property), or one row with `title_ja`, `title_en` columns side by side. I prefer the former. Translation progress is easier to track, and "publish Japanese today, hold the English until next week" just works.
-
-**3. Image-heavy, or text-heavy?** Image-heavy apps (recipes, travel guides, portfolios) must plan for the 1-hour expiry before writing a single line of frontend code. Text-heavy apps can ship a much simpler version.
-
-Once those three are settled, the rest of the work flows straight.
-
-## Start with an Internal Integration Token; reach for OAuth only when you must
-
-Notion gives you two auth paths.
-
-- **Internal Integration Token** — read and write your own workspace. Mint a token, send it as `Authorization: Bearer`, and you're online.
-- **Public OAuth** — let other users connect their workspaces. Needed for multi-workspace SaaS-style products.
-
-If you're a solo developer shipping your own writing to your own app, **start with an Internal Integration Token**. Building OAuth first — callback handling, encrypted token storage, refresh flows — quietly eats a week before you render a single paragraph.
-
-There is one rule, though, that you cannot bend: **never put the token in the client bundle**. Dropping `NOTION_TOKEN=secret_xxx` into a Rork-generated `.env` that ships with the app is a leak waiting to happen. The token belongs on a server (Cloudflare Workers, a tiny Hono BFF, whatever you have) and the app always talks to Notion through that server.
-
-A minimal backend needs exactly three endpoints: list articles, get one article, and proxy images. The Hono setup from [Rork × Hono Cloudflare Workers REST API Implementation Guide](/articles/rork-dev/rork-hono-cloudflare-workers-rest-api-guide) pairs cleanly with Notion and is what I'm using in the examples below.
-
-## Minimum viable article list from a Notion database
-
-Let's get the simplest working version on the table. Here's a Cloudflare Workers + Hono handler that returns a paginated list of published articles from a Notion database.
-
-```ts
-// server/src/routes/articles.ts
-import { Hono } from "hono";
-import { cache } from "hono/cache";
-import { Client } from "@notionhq/client";
-
-type Bindings = {
-  NOTION_TOKEN: string;
-  NOTION_DATABASE_ID: string;
-};
-
-const app = new Hono<{ Bindings: Bindings }>();
-
-app.get(
-  "/articles",
-  cache({
-    cacheName: "notion-articles",
-    cacheControl: "public, max-age=300", // 5-minute edge cache
-  }),
-  async (c) => {
-    const notion = new Client({ auth: c.env.NOTION_TOKEN });
-
-    try {
-      const res = await notion.databases.query({
-        database_id: c.env.NOTION_DATABASE_ID,
-        filter: {
-          and: [
-            { property: "Status", select: { equals: "Published" } },
-            { property: "Locale", select: { equals: "en" } },
-          ],
-        },
-        sorts: [{ property: "PublishedAt", direction: "descending" }],
-        page_size: 50,
-      });
-
-      const articles = res.results.map((page: any) => ({
-        id: page.id,
-        slug: page.properties.Slug.rich_text[0]?.plain_text ?? "",
-        title: page.properties.Title.title[0]?.plain_text ?? "Untitled",
-        excerpt: page.properties.Excerpt.rich_text[0]?.plain_text ?? "",
-        publishedAt: page.properties.PublishedAt.date?.start ?? null,
-        cover: page.cover?.type === "external"
-          ? page.cover.external.url
-          : page.cover?.file?.url ?? null,
-      }));
-
-      return c.json({ articles });
-    } catch (err: any) {
-      // Notion often returns transient 5xx — short retries tend to resolve them
-      console.error("notion-query-failed", err.code, err.message);
-      return c.json({ error: "notion_unavailable" }, 503);
-    }
-  }
-);
-
-export default app;
-```
-
-Expected behavior: returns up to 50 published, English-language articles in descending publish order. The `cache()` middleware keeps the response at the edge for five minutes, which alone is enough to keep the Notion API breathing during a traffic spike.
-
-**Why `page_size: 50`?** Notion allows up to 100 per query, but 100 inflates the payload and slows first paint on the phone. Thirty to fifty items is what a list screen actually needs for the first scroll, and pagination picks up from there.
-
-## The day `databases.query` stops working — API version 2025-09-03 and data sources
-
-The code above calls `notion.databases.query()`. That call has an expiry date on it. Notion API version `2025-09-03` **split databases and data sources into two separate concepts**, and the change is not backwards-compatible.
-
-What makes this one nasty is that the trigger isn't in your hands.
-
-Someone on the editorial side opens Notion and adds a second data source to the database. That's it. You haven't deployed anything, and the article list in your app goes dark. The official upgrade guide spells out exactly which operations break for connections still pinned to an older version:
+Worth settling before you start.
 
 <table>
-<tr><th>Operation</th><th>After a second data source is added (older version)</th></tr>
-<tr><td>Create page with that database as parent</td><td><strong>Fails</strong></td></tr>
-<tr><td>Database read, write, or query</td><td><strong>Fails</strong></td></tr>
-<tr><td>Writing relation properties pointing at that database</td><td><strong>Fails</strong></td></tr>
+<thead>
+<tr><th>What you're building</th><th>Notion?</th><th>Why</th></tr>
+</thead>
+<tbody>
+<tr><td>Articles, recipes, or lessons you or an editor write and readers read</td><td>Good fit</td><td>You skip building an editor</td></tr>
+<tr><td>Reader posts, like counts</td><td>No</td><td>Writes burn through the per-minute limit. A database such as Supabase is the straightforward choice</td></tr>
+<tr><td>Content that differs per member</td><td>Bodies only</td><td>Decide permissions in your own database</td></tr>
+<tr><td>Image-first content, and lots of it</td><td>Text only</td><td>Images are steadier in R2 or similar, pasted in as external URLs</td></tr>
+</tbody>
 </table>
 
-For a content app, row two is the whole product. And all your logs show is a `validation_error` — nothing that points at a UI action taken in Notion by someone who doesn't know your backend exists.
+In one line: **give it only what few people write and many people read.**
 
-### The migration is really just "resolve one more ID"
+## The shape of it: the app doesn't know Notion exists
 
-Where you used to pass a `database_id`, you now first **resolve the `data_source_id` underneath it**, then use that everywhere.
-
-```ts
-// server/src/notion/dataSource.ts
-import { Client } from "@notionhq/client";
-
-// Pin the version explicitly. Leave it out and you stay on the old behavior.
-const notion = new Client({
-  auth: NOTION_TOKEN,
-  notionVersion: "2025-09-03",
-});
-
-// GET /v1/databases/:database_id now returns the list of data sources
-export async function resolveDataSourceId(databaseId: string): Promise<string> {
-  const db: any = await notion.request({
-    method: "get",
-    path: `databases/${databaseId}`,
-  });
-
-  // A conventional single-source database has exactly one entry
-  const first = db.data_sources?.[0];
-  if (!first) throw new Error("no_data_source_found");
-  return first.id;
-}
+```text
+App ──▶ Your server (Cloudflare Workers + Hono) ──▶ Notion API
+          ├ GET /articles              list (cached 5 min)
+          ├ GET /articles/:slug        body (cached 5 min)
+          └ GET /images/…/signature    Notion-hosted images (cached long)
 ```
 
-Under `2025-09-03`, Retrieve Database is repurposed: instead of returning the schema, it returns a list of `data_sources`, each with an `id` and a `name`. Property definitions now live on the Retrieve Data Source endpoint.
+The first reason is the token. Anything shipped inside an app can be pulled out of it, and that includes every variable starting with `EXPO_PUBLIC_`.
 
-The query itself moves into the `/v1/data_sources` namespace. Once you're on SDK v5, there's a dedicated method:
+The second is that new Rork apps are Swift on iPhone and Kotlin on Android. If you decide what JSON your server returns, screens in any language can read it. The screen code further down targets existing React Native (Expo) projects. The server is the same for everyone.
 
-```ts
-// @notionhq/client 5.x and later
-const res = await notion.dataSources.query({
-  data_source_id: dataSourceId,
-  filter: {
-    and: [
-      { property: "Status", select: { equals: "Published" } },
-      { property: "Locale", select: { equals: "en" } },
-    ],
-  },
-  sorts: [{ property: "PublishedAt", direction: "descending" }],
-  page_size: 50,
-});
+## Set up Notion: an internal connection and a data source ID
+
+To serve articles from your own workspace, the token of an internal connection (what used to be called an internal integration) is enough. OAuth only enters the picture when your service connects to other people's workspaces.
+
+1. Create an internal connection in Notion's developer portal and give it **read content only**
+2. Share just the articles database with it, not the whole workspace
+3. Check when the token expires. If you set an expiration and turn on automatic rotation, Notion creates a new token 7 days before the old one ends and notifies you. Swapping it in is still your job, so put it on the calendar
+
+I settled on these columns:
+
+<table>
+<thead>
+<tr><th>Column</th><th>Type</th><th>Used for</th></tr>
+</thead>
+<tbody>
+<tr><td>Title</td><td>Title</td><td>Article name</td></tr>
+<tr><td>Slug</td><td>Text</td><td>Route inside the app</td></tr>
+<tr><td>Excerpt</td><td>Text</td><td>Short text for the list</td></tr>
+<tr><td>Status, Locale</td><td>Select</td><td>Draft / Published, ja / en</td></tr>
+<tr><td>PublishedAt</td><td>Date, <strong>with a time</strong></td><td>The promise behind a scheduled post</td></tr>
+</tbody>
+</table>
+
+Note that Status is a *Select* column, not Notion's *Status* type. If you do use the Status type, `equals` on version 2026-12-01 no longer matches group names such as To-do, only option names. Whichever you pick, make `select` or `status` in the code below match.
+
+Finally, open **Manage data sources** in the database settings and choose **Copy data source ID** from the ••• menu. That's the ID the server needs, not the database ID.
+
+```bash
+npx wrangler secret put NOTION_TOKEN
+npx wrangler secret put NOTION_DATA_SOURCE_ID
+openssl rand -hex 32 | npx wrangler secret put IMAGE_SIGNING_KEY
 ```
 
-If you can't bump the SDK yet, you can still move the version forward first by calling `notion.request()` with `method: "post"` and `path: "data_sources/<your-data-source-id>/query"`. Page creation shifts the same way: `parent` goes from `{ type: "database_id", database_id }` to `{ type: "data_source_id", data_source_id }`.
+### Why the data source ID?
 
-### Cache the data_source_id, or you halve your rate limit headroom
+Version 2025-09-03 split a database from the data sources inside it. Stay on anything older and the moment an editor adds a second data source in Notion's UI, your reads and queries fail, without you deploying a thing.
 
-This is the part I see skipped most often.
+This article used to resolve the ID from the database on demand and store it in KV. I've since moved to keeping the ID in config. Adding another data source no longer changes where the server looks, and there's no lookup and no storage to maintain.
 
-Written naively, every request to your article list now makes two round trips instead of one — resolve the database, then query the data source. Notion's practical ceiling is 3 requests per second. Doubling the round trips halves the concurrency you can absorb before you start seeing 429s.
-
-The `data_source_id` doesn't change unless someone adds or removes a data source in Notion. It is a value you can safely hold onto for a long time.
+## Return the list: always state the version and the columns
 
 ```ts
-// KV on Workers; a module-scope Map is fine for a single process
-const DS_CACHE_TTL_SEC = 60 * 60 * 24; // 24 hours
+// server/src/notion.ts
+import { Client, isFullPage } from "@notionhq/client";
 
-export async function getDataSourceId(env: Env, databaseId: string) {
-  const key = `ds:${databaseId}`;
-  const hit = await env.KV.get(key);
-  if (hit) return hit;
+export type Env = {
+  NOTION_TOKEN: string;
+  NOTION_DATA_SOURCE_ID: string;
+  IMAGE_SIGNING_KEY: string;
+};
+export type Locale = "ja" | "en";
 
-  const id = await resolveDataSourceId(databaseId);
-  await env.KV.put(key, id, { expirationTtl: DS_CACHE_TTL_SEC });
-  return id;
-}
-```
-
-Then invalidate that cache only when a query comes back with `validation_error` and re-resolve. You pay for one extra call right after someone changes the data source layout, instead of paying on every single request.
-
-### Two places people forget
-
-The same revision touches search and webhooks.
-
-- **Search API**: `filter.value` takes `"data_source"` instead of `"database"`. If you delegate article search to Notion, missing this returns an empty result set rather than an error, which is the worst kind of bug to notice late.
-- **Webhooks**: `database.content_updated` became `data_source.content_updated`, and `database.schema_updated` became `data_source.schema_updated`. If your cache purge runs off a webhook, make your handler accept **both the old and new payload shapes** before you bump the subscription's API version, not after.
-
-The upgrade itself is half a day of work. The reason to do it now is the failure mode if you don't: one morning, without any deploy of yours, from an action you never saw.
-
-## Render blocks into UI — type-safe, with graceful unknown-type handling
-
-Once the list works, the body is next. Notion bodies come back as **an array of blocks** — paragraph, heading, image, code, list, quote, each its own type. Flexible, but dangerous: **if your client doesn't know a block type, it silently disappears from the rendered body**. The day someone (you, probably) uses a new block in Notion, readers see articles with missing middles. I spent a full day tracking one of these down before learning my lesson.
-
-The fix is two-sided: **type the blocks you care about**, and **have a visible fallback for unknown types**.
-
-```tsx
-// app/components/NotionRenderer.tsx
-import { View, Text, Image, StyleSheet } from "react-native";
-
-type NotionBlock =
-  | { id: string; type: "paragraph"; paragraph: { rich_text: RichText[] } }
-  | { id: string; type: "heading_2"; heading_2: { rich_text: RichText[] } }
-  | { id: string; type: "heading_3"; heading_3: { rich_text: RichText[] } }
-  | { id: string; type: "bulleted_list_item"; bulleted_list_item: { rich_text: RichText[] } }
-  | { id: string; type: "code"; code: { rich_text: RichText[]; language: string } }
-  | { id: string; type: "image"; image: { type: "file" | "external"; file?: { url: string }; external?: { url: string } } }
-  | { id: string; type: string; [key: string]: unknown }; // fallback for unknown types
-
-type RichText = { plain_text: string; annotations: { bold: boolean; italic: boolean; code: boolean } };
-
-export function NotionRenderer({ blocks }: { blocks: NotionBlock[] }) {
-  return (
-    <View>
-      {blocks.map((block) => (
-        <BlockView key={block.id} block={block} />
-      ))}
-    </View>
-  );
-}
-
-function BlockView({ block }: { block: NotionBlock }) {
-  switch (block.type) {
-    case "paragraph":
-      return <Paragraph text={block.paragraph.rich_text} />;
-    case "heading_2":
-      return <Heading level={2} text={block.heading_2.rich_text} />;
-    case "heading_3":
-      return <Heading level={3} text={block.heading_3.rich_text} />;
-    case "bulleted_list_item":
-      return <BulletItem text={block.bulleted_list_item.rich_text} />;
-    case "code":
-      return <CodeBlock text={block.code.rich_text} language={block.code.language} />;
-    case "image": {
-      const url = block.image.type === "file"
-        ? block.image.file?.url
-        : block.image.external?.url;
-      if (!url) return null;
-      return <NotionImage url={url} />;
-    }
-    default:
-      // Never swallow silently — surface in dev, fall back cleanly in prod
-      if (__DEV__) {
-        return (
-          <View style={styles.unknown}>
-            <Text style={styles.unknownText}>Unsupported block: {block.type}</Text>
-          </View>
-        );
-      }
-      return null;
-  }
-}
-
-function renderRichText(rich: RichText[]) {
-  return rich.map((r, i) => {
-    const style = [
-      r.annotations.bold && styles.bold,
-      r.annotations.italic && styles.italic,
-      r.annotations.code && styles.inlineCode,
-    ].filter(Boolean);
-    return (
-      <Text key={i} style={style}>
-        {r.plain_text}
-      </Text>
-    );
+export function createNotion(env: Env) {
+  return new Client({
+    auth: env.NOTION_TOKEN,
+    notionVersion: "2026-12-01", // omit it and the SDK defaults to 2025-09-03
+    // The SDK honors Retry-After on 429 and 529. Cap the wait so readers aren't left hanging
+    retry: { maxRetries: 2, initialRetryDelayMs: 500, maxRetryDelayMs: 5000 },
   });
 }
 
-function Paragraph({ text }: { text: RichText[] }) {
-  return <Text style={styles.paragraph}>{renderRichText(text)}</Text>;
+export function publishedFilter(locale: Locale, now = new Date()) {
+  return [
+    { property: "Status", select: { equals: "Published" } },
+    { property: "Locale", select: { equals: locale } },
+    { property: "PublishedAt", date: { on_or_before: now.toISOString() } },
+  ];
 }
 
-function Heading({ level, text }: { level: 2 | 3; text: RichText[] }) {
-  const style = level === 2 ? styles.h2 : styles.h3;
-  return <Text style={style}>{renderRichText(text)}</Text>;
-}
-
-function BulletItem({ text }: { text: RichText[] }) {
-  return (
-    <View style={styles.bulletRow}>
-      <Text style={styles.bulletDot}>•</Text>
-      <Text style={styles.bulletText}>{renderRichText(text)}</Text>
-    </View>
-  );
-}
-
-function CodeBlock({ text, language }: { text: RichText[]; language: string }) {
-  const source = text.map((r) => r.plain_text).join("");
-  return (
-    <View style={styles.codeWrap}>
-      <Text style={styles.codeLang}>{language}</Text>
-      <Text style={styles.codeBody}>{source}</Text>
-    </View>
-  );
-}
-
-function NotionImage({ url }: { url: string }) {
-  // url is routed through the image proxy defined later
-  return <Image source={{ uri: url }} style={styles.image} resizeMode="cover" />;
-}
-
-const styles = StyleSheet.create({
-  paragraph: { fontSize: 16, lineHeight: 26, marginVertical: 8, color: "#111" },
-  h2: { fontSize: 22, fontWeight: "700", marginTop: 24, marginBottom: 12 },
-  h3: { fontSize: 18, fontWeight: "700", marginTop: 16, marginBottom: 8 },
-  bold: { fontWeight: "700" },
-  italic: { fontStyle: "italic" },
-  inlineCode: { fontFamily: "Menlo", backgroundColor: "#f2f2f2" },
-  bulletRow: { flexDirection: "row", marginVertical: 4 },
-  bulletDot: { marginRight: 8, lineHeight: 26 },
-  bulletText: { flex: 1, fontSize: 16, lineHeight: 26 },
-  codeWrap: { backgroundColor: "#f6f8fa", padding: 12, borderRadius: 8, marginVertical: 12 },
-  codeLang: { fontSize: 11, color: "#888", marginBottom: 6 },
-  codeBody: { fontFamily: "Menlo", fontSize: 13, lineHeight: 20 },
-  image: { width: "100%", aspectRatio: 16 / 9, borderRadius: 8, marginVertical: 12 },
-  unknown: { padding: 8, backgroundColor: "#fff4e5", borderRadius: 4, marginVertical: 4 },
-  unknownText: { color: "#b16a00", fontSize: 12 },
-});
-```
-
-The important move here is the `default:` branch. It renders to `null` in production so the app never crashes when Notion introduces a new block type, and it surfaces a visible warning in dev so you know exactly what to add next. Robust now, extendable later.
-
-## The 1-hour image URL expiry, and how to stop it from hurting you
-
-This is the biggest surprise in the Notion API. **Image URLs from `block.image.file.url` are signed with a one-hour TTL.** You cannot cache them in your database, you cannot serve them tomorrow from yesterday's response, and if you try, readers see broken images.
-
-The expiry is intentional — it's how Notion prevents unlimited redistribution of your uploaded assets. You have two viable responses.
-
-**Option A: Ask Notion for a fresh URL every time a reader opens a page.** Simple, stays in sync, but puts load on the API and adds latency to every image.
-
-**Option B: Pull images to your own storage (R2, S3, Cloudflare Images) on a schedule, and serve from there.** Expiry stops being your problem, and CDN delivery makes images noticeably faster. The tradeoff is a little more operational surface area.
-
-My rule of thumb: **stay on Option A while the app is small; graduate to Option B once you're shipping to thousands of readers.** The pattern below is Option A, done safely — you refresh URLs on demand but cache them briefly at the edge.
-
-```ts
-// server/src/routes/image-proxy.ts
-import { Hono } from "hono";
-import { Client } from "@notionhq/client";
-
-type Bindings = { NOTION_TOKEN: string };
-
-const app = new Hono<{ Bindings: Bindings }>();
-
-// Clients call /image-proxy?pageId=xxx&blockId=yyy
-app.get("/image-proxy", async (c) => {
-  const pageId = c.req.query("pageId");
-  const blockId = c.req.query("blockId");
-
-  if (!pageId || !blockId) {
-    return c.json({ error: "missing_params" }, 400);
-  }
-
-  const notion = new Client({ auth: c.env.NOTION_TOKEN });
-
-  try {
-    // Re-fetching the block gives us a URL that is valid right now
-    const block: any = await notion.blocks.retrieve({ block_id: blockId });
-
-    if (block.type !== "image") {
-      return c.json({ error: "not_an_image" }, 400);
-    }
-
-    const url = block.image.type === "file"
-      ? block.image.file.url
-      : block.image.external.url;
-
-    if (!url) {
-      return c.json({ error: "no_url" }, 404);
-    }
-
-    // Fetch the image bytes and proxy them — clients never see the Notion URL
-    const imageRes = await fetch(url);
-    if (!imageRes.ok) {
-      return c.json({ error: "notion_image_fetch_failed" }, 502);
-    }
-
-    const body = await imageRes.arrayBuffer();
-    return new Response(body, {
-      status: 200,
-      headers: {
-        "Content-Type": imageRes.headers.get("Content-Type") ?? "image/jpeg",
-        // Ten-minute edge cache suppresses repeat Notion calls for the same image
-        "Cache-Control": "public, max-age=600, s-maxage=600",
-        "ETag": imageRes.headers.get("ETag") ?? "",
-      },
-    });
-  } catch (err: any) {
-    console.error("image-proxy-failed", err.code, err.message);
-    return c.json({ error: "proxy_failed" }, 500);
-  }
-});
-
-export default app;
-```
-
-The decisive move is that **the client never learns the Notion URL**. It calls something like `https://api.yourapp.com/image-proxy?pageId=xxx&blockId=yyy` and receives the image bytes. Cloudflare's edge, with a ten-minute `Cache-Control`, absorbs the repeated traffic that a single viral article would otherwise direct at Notion.
-
-## Rate limits — design for 3 requests per second, not unlimited
-
-Notion enforces roughly **three requests per second, averaged** per integration. Your app won't feel it on a normal day. It will feel it for about sixty seconds after a push notification goes out and every reader opens the app simultaneously.
-
-The defense is two-layered.
-
-First, **cache aggressively at the edge**. The list endpoint uses `hono/cache`. The image proxy sets `Cache-Control: max-age=600`. Together, those two knobs turn what looks like a burst into mostly cache hits.
-
-Second, **handle 429 responses with exponential backoff and jitter**. Notion returns `429 Too Many Requests` with a `Retry-After` header when you trip the limit. Respect it, and spread retries across a random window so every client doesn't collide again at the exact same millisecond.
-
-```ts
-// server/src/lib/notion-with-retry.ts
-export async function queryWithRetry<T>(
-  fn: () => Promise<T>,
-  options: { maxRetries?: number; baseDelayMs?: number } = {}
-): Promise<T> {
-  const maxRetries = options.maxRetries ?? 3;
-  const baseDelay = options.baseDelayMs ?? 500;
-
-  let lastError: unknown;
-
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      return await fn();
-    } catch (err: any) {
-      lastError = err;
-
-      // Retry only 429 and 5xx — 4xx usually means "you did the wrong thing"
-      const code = err?.status ?? err?.code;
-      const isRetryable =
-        code === 429 ||
-        code === "rate_limited" ||
-        (typeof code === "number" && code >= 500 && code < 600);
-
-      if (!isRetryable || attempt === maxRetries) {
-        throw err;
-      }
-
-      // Honor Retry-After when present, otherwise exponential backoff with jitter
-      const retryAfter = Number(err?.headers?.["retry-after"]);
-      const delay = Number.isFinite(retryAfter) && retryAfter > 0
-        ? retryAfter * 1000
-        : baseDelay * Math.pow(2, attempt) + Math.random() * 200;
-
-      console.warn(`notion-retry attempt=${attempt + 1} delay=${delay}ms code=${code}`);
-      await new Promise((r) => setTimeout(r, delay));
-    }
-  }
-
-  throw lastError;
-}
-```
-
-Expected behavior: retry up to three times on 429/5xx, give up early on 4xx. The jitter component — the `+ Math.random() * 200` — is doing real work. It breaks thundering-herd collisions that would otherwise defeat the backoff.
-
-## Wire the client with TanStack Query — stale-while-revalidate that respects the rate limit
-
-The piece most people underinvest in is the client fetching layer. Doing it well is the difference between "app feels fast" and "app feels snappy even on slow networks". TanStack Query (React Query) pairs beautifully with the short edge cache on the server — together they produce a two-tier cache where the device never waits more than it has to, and Notion is rarely bothered twice for the same article within a few minutes.
-
-```tsx
-// app/hooks/useArticles.ts
-import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
-
-const API_BASE = process.env.EXPO_PUBLIC_API_BASE!;
-
-type ArticleSummary = {
+export type ArticleSummary = {
   id: string;
   slug: string;
   title: string;
   excerpt: string;
   publishedAt: string | null;
-  cover: string | null;
 };
 
-async function fetchArticles(cursor?: string): Promise<{ articles: ArticleSummary[]; nextCursor?: string }> {
-  const url = new URL("/articles", API_BASE);
-  if (cursor) url.searchParams.set("cursor", cursor);
+export async function queryArticles(
+  notion: Client,
+  env: Env,
+  options: { locale: Locale; cursor?: string; slug?: string },
+): Promise<{ articles: ArticleSummary[]; nextCursor: string | null }> {
+  const filters: any[] = publishedFilter(options.locale);
+  if (options.slug) filters.push({ property: "Slug", rich_text: { equals: options.slug } });
 
-  const res = await fetch(url.toString());
-  if (!res.ok) {
-    throw new Error(`articles_fetch_failed: ${res.status}`);
-  }
-  return res.json();
+  const res = await notion.dataSources.query({
+    data_source_id: env.NOTION_DATA_SOURCE_ID,
+    filter: { and: filters },
+    sorts: [{ property: "PublishedAt", direction: "descending" }],
+    page_size: options.slug ? 1 : 30,
+    start_cursor: options.cursor,
+    // On 2026-12-01, leaving this out returns only the title
+    filter_properties: ["Title", "Slug", "Excerpt", "PublishedAt"],
+  });
+
+  const articles = res.results.filter(isFullPage).map((page) => ({
+    id: page.id,
+    slug: plain(page.properties.Slug),
+    title: plain(page.properties.Title) || "Untitled",
+    excerpt: plain(page.properties.Excerpt),
+    publishedAt: page.properties.PublishedAt?.type === "date"
+      ? page.properties.PublishedAt.date?.start ?? null
+      : null,
+  }));
+  return { articles, nextCursor: res.next_cursor };
 }
 
-export function useArticleList() {
+function plain(prop: any): string {
+  const rich = prop?.type === "title" ? prop.title : prop?.type === "rich_text" ? prop.rich_text : [];
+  return rich.map((r: { plain_text: string }) => r.plain_text).join("");
+}
+```
+
+The part to get right is `notionVersion` together with `filter_properties`.
+
+The SDK (`@notionhq/client` 5.35.2) still defaults to 2025-09-03. Treat the upgrade as a one-string change and 2026-12-01 gives you titles only, so `Slug` comes back empty. There's no error. The list looks fine and no article opens.
+
+<table>
+<thead>
+<tr><th>Version</th><th>What affects this setup</th><th>What to do</th></tr>
+</thead>
+<tbody>
+<tr><td>2025-09-03</td><td>Queries target a data source, not a database</td><td><code>dataSources.query</code> with <code>data_source_id</code></td></tr>
+<tr><td>2026-03-11</td><td><code>archived</code> became <code>in_trash</code>, <code>transcription</code> became <code>meeting_notes</code></td><td>Almost nothing for read-only use</td></tr>
+<tr><td>2026-12-01</td><td>Lists return only the title unless told otherwise; <code>equals</code> on Status matches option names only</td><td>Pass <code>filter_properties</code></td></tr>
+</tbody>
+</table>
+
+`filter_properties` already works on older versions. **Name the columns first, confirm it works, then raise the version.** Notion's own upgrade guide recommends the same order.
+
+## Return the body: Notion's format ends here
+
+A body is an array of blocks: paragraphs, headings, images. Pass it straight to the app and you'll be patching screens every time Notion adds a type. In 2026 alone it gained `heading_4` and tabs. Convert it to a shape you own, on the server.
+
+```ts
+// server/src/blocks.ts
+import { type Client, isFullBlock, iteratePaginatedAPI } from "@notionhq/client";
+import { signImagePath } from "./image-url.js";
+
+export type Span = { text: string; bold?: true; italic?: true; code?: true; href?: string };
+export type Block = {
+  id: string;
+  kind: "paragraph" | "heading" | "bullet" | "numbered" | "quote" | "callout" | "toggle" | "code" | "image" | "divider" | "unsupported";
+  spans?: Span[];
+  level?: number;
+  language?: string;
+  url?: string;
+  sourceType?: string; // for unsupported blocks, keep the original type
+  children?: Block[];
+};
+
+const KIND: Record<string, Block["kind"]> = {
+  paragraph: "paragraph",
+  bulleted_list_item: "bullet",
+  numbered_list_item: "numbered",
+  quote: "quote",
+  callout: "callout",
+  toggle: "toggle",
+  code: "code",
+  divider: "divider",
+};
+// A child page is a separate article. Descend into it and unpublished drafts leak into the body
+const DO_NOT_DESCEND = new Set(["child_page", "child_database"]);
+const MAX_DEPTH = 4;
+
+export async function fetchBlocks(notion: Client, parentId: string, signingKey: string, depth = 0): Promise<Block[]> {
+  const out: Block[] = [];
+  for await (const raw of iteratePaginatedAPI(notion.blocks.children.list, { block_id: parentId, page_size: 100 })) {
+    if (!isFullBlock(raw) || DO_NOT_DESCEND.has(raw.type)) continue;
+    const block = await toBlock(raw, signingKey);
+    if (raw.has_children) {
+      if (depth < MAX_DEPTH) block.children = await fetchBlocks(notion, raw.id, signingKey, depth + 1);
+      else console.warn("block-depth-limit", raw.id); // leave a trace that something was cut
+    }
+    out.push(block);
+  }
+  return out;
+}
+
+async function toBlock(raw: any, signingKey: string): Promise<Block> {
+  const body = raw[raw.type];
+  const heading = /^heading_(\d)$/.exec(raw.type);
+  if (heading) return { id: raw.id, kind: "heading", level: Number(heading[1]), spans: toSpans(body.rich_text) };
+  if (raw.type === "image") {
+    // External images pass through. Only Notion-hosted ones become URLs on our own server
+    const url = body.type === "external"
+      ? body.external.url
+      : await signImagePath(raw.id, raw.last_edited_time, signingKey);
+    return { id: raw.id, kind: "image", url, spans: toSpans(body.caption) };
+  }
+  const kind = KIND[raw.type];
+  if (!kind) return { id: raw.id, kind: "unsupported", sourceType: raw.type };
+  return { id: raw.id, kind, spans: toSpans(body.rich_text ?? []), ...(kind === "code" && { language: body.language }) };
+}
+
+function toSpans(rich: any[]): Span[] {
+  return rich.map((r) => ({
+    text: r.plain_text,
+    ...(r.annotations.bold && { bold: true as const }),
+    ...(r.annotations.italic && { italic: true as const }),
+    ...(r.annotations.code && { code: true as const }),
+    ...(r.href && { href: r.href }),
+  }));
+}
+```
+
+Three traps are handled in there.
+
+**Don't descend into child pages.** Put a draft page inside an article and it comes back as a block with `has_children: true`. Recurse naively and the draft you hid with Status is served as part of the parent's body. My earlier code had no guard against this.
+
+**Don't drop the next page.** One response holds at most 100 blocks. Leave the paging to `iteratePaginatedAPI` and you can't forget it.
+
+**Don't discard silently.** Unknown types become `unsupported` with their original name, and their children's text still gets through. Hitting the depth limit is logged.
+
+The app receives this:
+
+```json
+{
+  "id": "b2",
+  "kind": "toggle",
+  "spans": [{ "text": "Ingredients" }],
+  "children": [
+    { "id": "b7", "kind": "paragraph", "spans": [{ "text": "1 onion" }] }
+  ]
+}
+```
+
+In Swift or Kotlin, decode `kind` as a string and fall back to "show the children" for values you don't know, and you get the same resilience. Extras attached to Notion blocks, such as the author's user ID, are dropped here too.
+
+## The one-hour image problem: hand out signed URLs of your own
+
+The URL of a Notion-hosted image dies an hour after you fetch it. Save it anywhere, and tomorrow the image is gone.
+
+The common answer is a proxy that takes `/image?blockId=…` and re-fetches from Notion. This article had one too. It has a hole: **anyone who knows a block ID can pull images out of your drafts**, because the proxy returns whatever the connection can see.
+
+So the server signs each image URL while it builds the body. Only images that passed through a published article ever get a valid one.
+
+```ts
+// server/src/image-url.ts
+const encoder = new TextEncoder();
+
+async function hmac(message: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(message));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function signImagePath(blockId: string, editedAt: string, secret: string): Promise<string> {
+  const version = String(Date.parse(editedAt)); // replace the image and the URL changes too
+  return `/images/${blockId}/${version}/${await hmac(`${blockId}:${version}`, secret)}`;
+}
+
+export async function isValidSignature(blockId: string, version: string, signature: string, secret: string): Promise<boolean> {
+  const expected = await hmac(`${blockId}:${version}`, secret);
+  if (expected.length !== signature.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
+  return diff === 0;
+}
+```
+
+Mixing in the block's edit time is what makes long caching safe. Replace the image and the edit time changes, and so does the URL. Since the content behind one URL never changes, a one-year cache is honest.
+
+There's a trade-off. Unpublish an article and image URLs already handed out keep working. If an image really has to go, delete it in Notion, clear the server's cache, and rotate `IMAGE_SIGNING_KEY`.
+
+## Put the routes together
+
+```ts
+// server/src/index.ts
+import { Hono } from "hono";
+import { cache } from "hono/cache";
+import { isFullBlock } from "@notionhq/client";
+import { createNotion, queryArticles, type Env, type Locale } from "./notion.js";
+import { fetchBlocks } from "./blocks.js";
+import { isValidSignature } from "./image-url.js";
+
+const app = new Hono<{ Bindings: Env }>();
+const toLocale = (value?: string): Locale => (value === "en" ? "en" : "ja");
+const shortCache = cache({ cacheName: "articles", cacheControl: "public, max-age=300" });
+
+app.get("/articles", shortCache, async (c) => {
+  const notion = createNotion(c.env);
+  const result = await queryArticles(notion, c.env, {
+    locale: toLocale(c.req.query("locale")),
+    cursor: c.req.query("cursor"),
+  });
+  return c.json(result);
+});
+
+app.get("/articles/:slug", shortCache, async (c) => {
+  const notion = createNotion(c.env);
+  const { articles } = await queryArticles(notion, c.env, {
+    locale: toLocale(c.req.query("locale")),
+    slug: c.req.param("slug"),
+  });
+  if (articles.length === 0) return c.json({ error: "not_found" }, 404);
+  const blocks = await fetchBlocks(notion, articles[0].id, c.env.IMAGE_SIGNING_KEY);
+  return c.json({ ...articles[0], blocks });
+});
+
+app.get("/images/:blockId/:version/:signature", cache({ cacheName: "images" }), async (c) => {
+  const { blockId, version, signature } = c.req.param();
+  // Refuse unsigned IDs before spending a Notion request
+  if (!(await isValidSignature(blockId, version, signature, c.env.IMAGE_SIGNING_KEY))) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const block = await createNotion(c.env).blocks.retrieve({ block_id: blockId });
+  if (!isFullBlock(block) || block.type !== "image" || block.image.type !== "file") {
+    return c.json({ error: "not_found" }, 404);
+  }
+  const upstream = await fetch(block.image.file.url);
+  const type = upstream.headers.get("Content-Type") ?? "";
+  if (!upstream.ok || !type.startsWith("image/")) return c.json({ error: "image_unavailable" }, 502);
+  return new Response(upstream.body, {
+    headers: { "Content-Type": type, "Cache-Control": "public, max-age=31536000, immutable" },
+  });
+});
+
+app.onError((err, c) => {
+  console.error("request-failed", c.req.path, err.message);
+  return c.json({ error: "temporarily_unavailable" }, 503);
+});
+
+export default app;
+```
+
+I call `cache()` explicitly for a reason. This article used to claim that on Workers a `Cache-Control` header is enough to land on the edge automatically. That was wrong. The Cache API behind `hono/cache` does nothing until something reads and writes it, and what it stores stays in the data center that answered. Expect the first request in each location to reach Notion.
+
+I also don't write my own retry loop. The current SDK waits for `Retry-After` on 429 and 529 and tries again; wrap another loop around it and both waits and attempts multiply. When I had a mock Notion return a single 429, the second attempt succeeded about a second later. A 503 on the list is different: that call is a POST, so the SDK doesn't resend it, and the server answers 503.
+
+## Work backward from 180 requests a minute
+
+Limits are counted per connection, as of December 2026:
+
+<table>
+<thead>
+<tr><th>Limit</th><th>Value</th></tr>
+</thead>
+<tbody>
+<tr><td>Per connection (Business, Enterprise)</td><td>600 per minute</td></tr>
+<tr><td>Per connection (all other plans)</td><td>180 per minute</td></tr>
+<tr><td>Data source queries</td><td>About 3 per second per connection</td></tr>
+<tr><td>Whole workspace</td><td>Shared by every connection, scaled to the plan</td></tr>
+</tbody>
+</table>
+
+What one article costs depends on how it's written:
+
+```text
+requests = 1 (find by slug) + 1 (top-level blocks, up to 100) + number of blocks with children
+```
+
+An article with 20 toggles costs 22. At 180 a minute, **eight uncached opens in the same minute bring you to the edge**. Paragraphs only? Two requests, so 90 opens. A toggle-heavy recipe or FAQ jams much sooner with the same number of readers.
+
+Opening an article yourself before sending a push notification warms the cache and helps a little. It only warms the location nearest you, though, so don't count on it if your readers are spread around the world. The dependable fix is fewer nested blocks, which lowers the cost of every open.
+
+Staleness adds up the same way: up to 5 minutes on the server, plus 5 more from `staleTime` in the app. Allow about 10 minutes for an edit to reach everyone. The old sentence at the top of this article was me not having done that sum.
+
+## The screen: fetch and render
+
+```ts
+// app/useArticles.ts
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import type { Block } from "./ArticleBody";
+
+const API_BASE = process.env.EXPO_PUBLIC_API_BASE!;
+const FIVE_MINUTES = 5 * 60 * 1000;
+
+type Summary = { id: string; slug: string; title: string; excerpt: string; publishedAt: string | null };
+type Page = { articles: Summary[]; nextCursor: string | null };
+
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`);
+  if (!res.ok) throw new Error(`${path}: ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+export function useArticleList(locale: "ja" | "en") {
   return useInfiniteQuery({
-    queryKey: ["articles"],
-    queryFn: ({ pageParam }) => fetchArticles(pageParam as string | undefined),
-    initialPageParam: undefined as string | undefined,
+    queryKey: ["articles", locale],
+    queryFn: ({ pageParam }) => {
+      const cursor = pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : "";
+      return getJson<Page>(`/articles?locale=${locale}${cursor}`);
+    },
+    initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    // Match the server edge cache: data is fresh for 5 minutes
-    staleTime: 1000 * 60 * 5,
-    // Keep previous data while refetching on focus — no flash of empty list
-    refetchOnWindowFocus: false,
+    staleTime: FIVE_MINUTES, // matches the server's five minutes
+    retry: 1, // the server already retried Notion
   });
 }
 
-export function useArticle(slug: string) {
+export function useArticle(locale: "ja" | "en", slug: string) {
   return useQuery({
-    queryKey: ["article", slug],
-    queryFn: async () => {
-      const res = await fetch(`${API_BASE}/articles/${slug}`);
-      if (!res.ok) throw new Error(`article_fetch_failed: ${res.status}`);
-      return res.json();
-    },
-    staleTime: 1000 * 60 * 5,
-    // The server handles retries for us; retry once on the client for transient network blips
+    queryKey: ["article", locale, slug],
+    queryFn: () => getJson<Summary & { blocks: Block[] }>(`/articles/${encodeURIComponent(slug)}?locale=${locale}`),
+    staleTime: FIVE_MINUTES,
     retry: 1,
   });
 }
 ```
 
-Pair that with a `QueryClient` configured for offline resilience and you have a reading experience that keeps working when the subway eats the connection:
+`retry: 1` is deliberate, since the server has already retried Notion.
+
+Rendering is just a switch on `kind`:
 
 ```tsx
-// app/providers.tsx
-import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
-import { AppState, type AppStateStatus } from "react-native";
-import { useEffect } from "react";
+// app/ArticleBody.tsx
+import { Image, Linking, StyleSheet, Text, View } from "react-native";
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      // Avoid refetch storms when the user briefly backgrounds the app
-      refetchOnReconnect: "always",
-      gcTime: 1000 * 60 * 30,
-      networkMode: "offlineFirst",
-    },
-  },
-});
+const API_BASE = process.env.EXPO_PUBLIC_API_BASE!;
 
-export function AppProviders({ children }: { children: React.ReactNode }) {
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", (state: AppStateStatus) => {
-      focusManager.setFocused(state === "active");
-    });
-    return () => sub.remove();
-  }, []);
+type Span = { text: string; bold?: boolean; italic?: boolean; code?: boolean; href?: string };
+export type Block = {
+  id: string;
+  kind: string; // stay a plain string so a new kind from the server can't crash the app
+  spans?: Span[];
+  level?: number;
+  url?: string;
+  sourceType?: string;
+  children?: Block[];
+};
 
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+export function ArticleBody({ blocks }: { blocks: Block[] }) {
+  let number = 0;
+  return (
+    <View>
+      {blocks.map((block) => {
+        number = block.kind === "numbered" ? number + 1 : 0;
+        return <BlockView key={block.id} block={block} marker={number ? `${number}.` : "•"} />;
+      })}
+    </View>
+  );
 }
-```
 
-Why this matters: **the server edge cache gives you five minutes of cheap reads, the client cache gives you zero-latency navigation**. A reader who taps into an article, returns to the list, and taps into another sees each screen instantly because both are already in memory. Meanwhile Notion is seeing maybe one request per five minutes per article, not one per reader per navigation.
+function BlockView({ block, marker }: { block: Block; marker: string }) {
+  const children = block.children?.length ? (
+    <View style={styles.children}><ArticleBody blocks={block.children} /></View>
+  ) : null;
 
-## Nested blocks — don't ship a renderer without recursive children
-
-I glossed over this earlier and want to make it concrete. Toggles, callouts, and quotes can all contain child blocks, and a naive renderer that only iterates the top-level array will silently lose content. Here is the recursive fetcher that pairs with the renderer from earlier.
-
-```ts
-// server/src/lib/fetch-blocks.ts
-import { Client } from "@notionhq/client";
-
-type BlockNode = { id: string; type: string; has_children: boolean; children?: BlockNode[] } & Record<string, unknown>;
-
-export async function fetchBlockTree(notion: Client, blockId: string, depth = 0): Promise<BlockNode[]> {
-  // Guard against pathologically deep pages — the Notion API allows deep nesting
-  if (depth > 6) {
-    console.warn("fetchBlockTree: max depth reached", { blockId });
-    return [];
-  }
-
-  const results: BlockNode[] = [];
-  let cursor: string | undefined = undefined;
-
-  do {
-    const res = await notion.blocks.children.list({
-      block_id: blockId,
-      start_cursor: cursor,
-      page_size: 100,
-    });
-
-    for (const raw of res.results as any[]) {
-      const node: BlockNode = { ...raw };
-      if (raw.has_children) {
-        node.children = await fetchBlockTree(notion, raw.id, depth + 1);
-      }
-      results.push(node);
+  switch (block.kind) {
+    case "heading":
+      return <><Text accessibilityRole="header" style={block.level === 2 ? styles.h2 : styles.h3}><Spans spans={block.spans} /></Text>{children}</>;
+    case "bullet":
+    case "numbered":
+      return (
+        <View>
+          <View style={styles.row}><Text style={styles.marker}>{marker}</Text><Text style={styles.flex}><Spans spans={block.spans} /></Text></View>
+          {children}
+        </View>
+      );
+    case "code":
+      return <Text style={styles.code}>{block.spans?.map((s) => s.text).join("")}</Text>;
+    case "image": {
+      if (!block.url) return null;
+      const caption = block.spans?.map((s) => s.text).join("");
+      const uri = block.url.startsWith("/") ? `${API_BASE}${block.url}` : block.url;
+      return <Image source={{ uri }} style={styles.image} resizeMode="contain" accessibilityLabel={caption} />;
     }
-
-    cursor = res.next_cursor ?? undefined;
-  } while (cursor);
-
-  return results;
+    case "divider":
+      return <View style={styles.divider} />;
+    case "paragraph":
+    case "quote":
+    case "callout":
+    case "toggle":
+      return <View style={block.kind === "paragraph" ? undefined : styles.box}><Text style={styles.body}><Spans spans={block.spans} /></Text>{children}</View>;
+    default:
+      // Unknown kind? Keep its children's text anyway
+      return <>{__DEV__ && <Text style={styles.unknown}>Unsupported: {block.sourceType ?? block.kind}</Text>}{children}</>;
+  }
 }
+
+function Spans({ spans = [] }: { spans?: Span[] }) {
+  return spans.map((s, i) => (
+    <Text
+      key={i}
+      style={[s.bold && styles.bold, s.italic && styles.italic, s.code && styles.inlineCode, s.href && styles.link]}
+      onPress={s.href?.startsWith("https://") ? () => void Linking.openURL(s.href!) : undefined}
+    >
+      {s.text}
+    </Text>
+  ));
+}
+
+const styles = StyleSheet.create({
+  body: { fontSize: 16, lineHeight: 26, marginVertical: 8 },
+  h2: { fontSize: 22, fontWeight: "700", marginTop: 24, marginBottom: 12 },
+  h3: { fontSize: 18, fontWeight: "700", marginTop: 16, marginBottom: 8 },
+  row: { flexDirection: "row", marginVertical: 4 },
+  marker: { width: 24, lineHeight: 26 },
+  flex: { flex: 1, fontSize: 16, lineHeight: 26 },
+  children: { marginLeft: 16 },
+  box: { borderLeftWidth: 3, borderLeftColor: "#ccc", paddingLeft: 12, marginVertical: 8 },
+  code: { fontFamily: "monospace", fontSize: 13, lineHeight: 20, padding: 12, backgroundColor: "#f6f8fa" },
+  image: { width: "100%", aspectRatio: 16 / 9, marginVertical: 12 },
+  divider: { height: 1, backgroundColor: "#ddd", marginVertical: 16 },
+  bold: { fontWeight: "700" },
+  italic: { fontStyle: "italic" },
+  inlineCode: { fontFamily: "monospace", backgroundColor: "#f2f2f2" },
+  link: { textDecorationLine: "underline" },
+  unknown: { color: "#b16a00", fontSize: 12 },
+});
 ```
 
-The points worth highlighting: **paginate top-level children** (Notion returns at most 100 per call), **guard depth** (pages with extreme nesting exist and will hit your rate limit if you recurse forever), and **preserve the tree** so the renderer can walk it. A fully flat array of blocks loses the grouping you need to render a toggle correctly.
+The block type is one loose shape rather than a union per Notion type. The union I published before included a catch-all `type: string` member, and with that in place TypeScript can't narrow even inside `case "paragraph"`. It looked type-safe and wasn't. Strictness now lives in the server's `Block`, and the screen has one priority: **whatever arrives, don't crash.**
 
-## Draft, publish, and scheduled posts — all via Notion properties
+## Scheduled posts: promise a time, not just a date
 
-The reason Notion-as-CMS stays enjoyable is that **the editorial workflow lives entirely in properties**. "Don't publish yet", "pull this back", "show this to premium readers only" — none of it requires touching code.
-
-The minimum schema I recommend:
-
-- **Status** (single select): `Draft` / `InReview` / `Published` / `Archived`
-- **PublishedAt** (date): the scheduled publish time
-- **Locale** (single select): `ja` / `en` — one row per language
-- **Slug** (text): URL-safe identifier
-- **Tier** (single select): `Free` / `Premium` — gate premium-only content here
-
-On the server, filter for `Status = Published` AND `PublishedAt <= now`. That one filter gets you scheduled publishing for free — set a future date, and the article appears at that time without any cron job.
-
-```ts
-// server/src/lib/article-filter.ts
-export function buildPublishedFilter(locale: "ja" | "en", now = new Date()) {
-  return {
-    and: [
-      { property: "Status", select: { equals: "Published" } },
-      { property: "Locale", select: { equals: locale } },
-      {
-        property: "PublishedAt",
-        date: { on_or_before: now.toISOString() },
-      },
-    ],
-  };
-}
-```
-
-One thing before the cache: look at the *shape* of the date you schedule with. A Notion date property can hold a bare date or a full timestamp with a UTC offset, and an editor-friendly field makes it easy for both to end up in the same column.
+"`PublishedAt` is now or earlier" is all a scheduled post needs. Watch the shape of the value.
 
 <table>
 <thead>
-<tr><th>How it's saved</th><th>Shape of <code>date.start</code></th><th>What it means for scheduling</th></tr>
+<tr><th>What you enter</th><th>What the API returns</th><th>Result</th></tr>
 </thead>
 <tbody>
-<tr><td>Date only</td><td><code>2026-11-01</code></td><td>The value doesn't say what hour you meant, so server and device time zones can read it differently</td></tr>
-<tr><td>Timestamp with offset</td><td><code>2026-11-01T09:00:00.000+09:00</code></td><td>The promise travels with the value, so you can explain any filter result</td></tr>
+<tr><td>Date only</td><td><code>2027-01-10</code></td><td>The value doesn't say what time you promised</td></tr>
+<tr><td>Date and time</td><td><code>2027-01-10T09:00:00.000+09:00</code></td><td>The promise is in the value itself</td></tr>
 </tbody>
 </table>
 
-How the filter compares a bare date with a timestamp at the boundary is better checked than remembered. I put three articles in the database — one dated the day before, one the day of, one the day after — and pass `buildPublishedFilter` a `now` one minute before and one minute after the scheduled time, then compare the counts. I only let a scheduling setup into production after that check passes.
+From the docs alone I couldn't say for certain how a date-only value compares against an exact moment. **Always enter a time on dates used for scheduling.** Publication lags by however long the caches last, so for a 9:00 read I'd set 8:50.
 
-**Always schedule with a time, never a bare date.** It costs the editor one extra keystroke, and the publishing promise stays inside the value.
+## When something's off
 
-Now remember your edge cache `max-age`. If it's set to one hour, your scheduled article might be up to an hour late. Five minutes is the sweet spot for most apps — fresh enough that writers don't get frustrated, long enough to absorb traffic spikes.
+<table>
+<thead>
+<tr><th>Symptom</th><th>Likely cause</th><th>How to check</th><th>Fix</th></tr>
+</thead>
+<tbody>
+<tr><td>The list shows, but no article opens</td><td>No columns named on 2026-12-01</td><td>Is <code>slug</code> empty in the list JSON?</td><td>Add Slug to <code>filter_properties</code></td></tr>
+<tr><td>Empty list, no error</td><td>Select vs. Status type mix-up, or a future publish date</td><td>Remove conditions one at a time</td><td>Match <code>select</code> / <code>status</code> to the column type</td></tr>
+<tr><td><code>object_not_found</code></td><td>Database not shared with the connection, or a database ID in place of a data source ID</td><td>Review the connection's access and the ID you copied</td><td>Share it again and set the data source ID</td></tr>
+<tr><td><code>unauthorized</code>, starting one day</td><td>Token expired</td><td>Check the expiry in the developer portal</td><td>Swap in a new token</td></tr>
+<tr><td>Only images vanish the next day</td><td>A Notion URL is saved somewhere</td><td>Is the image URL on your own server?</td><td>Switch to signed URLs</td></tr>
+<tr><td>503 right after a notification</td><td>Per-minute limit</td><td>Look for <code>rate_limited</code> in the logs</td><td>Use fewer nested blocks, cache a little longer</td></tr>
+</tbody>
+</table>
 
-## Three pitfalls that caught me in production
+## Two easy misreadings
 
-Trouble I learned about the hard way. Save yourself the detour.
+**"Fetch Markdown and you can skip blocks entirely."** Not always. The endpoint that returns a page as Markdown (`GET /v1/pages/:page_id/markdown`) is handy, but a large page comes back with `truncated: true` and missing parts you have to request by ID. Signing images means rewriting URLs there too. Short, text-heavy articles suit Markdown; images and nesting suit the approach here.
 
-**Pitfall 1: The token leaks into the client bundle.** I've seen plenty of setups where someone puts `NOTION_TOKEN` into a Rork-generated `.env` and references it from the app. That token ships to every user's device, where anyone can extract it. Notion tokens are server-side secrets. Always. No exceptions. Keep the rule simple: if Notion sees it, only your server knows it.
+**"It's in an environment variable, so the token is safe."** What matters is where it's read. A server secret stays put. A variable read by app code ships in the build.
 
-**Pitfall 2: Database IDs hardcoded in the repo.** When you split dev and production Notion databases, hardcoded IDs become a source of quiet deploys-to-wrong-place bugs. Put them in environment variables or server secrets, and you can rotate them without code changes.
+## What I checked, and what I didn't
 
-**Pitfall 3: Ignoring `has_children` in blocks.** Toggles, quotes, and callouts can contain children. A renderer that only iterates the top-level block array quietly drops all nested content. For any block where `has_children: true`, call `notion.blocks.children.list` and render recursively. If your content is image-heavy but text-light this is easy to miss — audit your actual Notion pages before writing the renderer.
+The server code passes type checking against SDK 5.35.2 and Hono 4.13.28, and I ran it against a mock of Notion's responses: the list and its next-page cursor, child page content staying out, a 403 when one character of an image signature changes, and recovery from a 429. The screen code is only type-checked, against React Native 0.88.2 and TanStack Query 5.109.0; I haven't rendered it on a device. For this revision I also didn't connect to a live Notion workspace or deploy to Workers.
 
-## Three small things that earn their keep in production
+## The next wall, and the first step
 
-None of these look impressive on a slide. All of them matter at 2am.
+Once articles flow, images are probably where you'll slow down next. When a URL carries a signature that changes, the device's cache can stop recognizing the same picture. The URLs here are stable, so it doesn't happen, but if you move to expiring signatures, read [the note on decoupling expo-image keys from the URL](/en/articles/rork-dev/rork-expo-image-signed-url-stable-cache-key-design) first. And when you want things that change on the spot, like presence or shared editing, that's a job for [a Durable Objects backend](/en/articles/rork-dev/rork-cloudflare-durable-objects-realtime-backend-guide), not Notion.
 
-**Bundle the latest cover images with the app.** Readers who tap a push notification notice every 100ms of image load. Ship the N most recent covers as Expo assets or pre-warm them on device. First paint improves dramatically for the people you most want back tomorrow.
+For today, copy the data source ID and call `/articles` once. Look at just one thing in the JSON: whether `slug` is filled in.
 
-**Give yourself a "refresh now" escape hatch.** A `?refresh=1` query param that bypasses the edge cache — gated to your admin IP or a secret header — removes the "why isn't my edit showing up" frustration from the writing loop. It's five lines of code that you will use weekly.
-
-**Monitor 404s on the image proxy.** If image URLs start expiring in the wild, this is the signal that catches it first. Log proxy 404s, aggregate them daily, and alert when the count crosses a threshold. I've caught two multi-day image outages this way before a single reader reported it.
-
-## Ship one article first
-
-The moment Notion-backed content clicks for you is when something you just typed appears in your own app a few seconds later. Don't try to build the perfect pipeline up front. Get **one article rendering end-to-end** today — list endpoint, detail endpoint, image proxy — and iterate from there.
-
-For the caching layer that pairs with this setup, see [Rork × Cloudflare Durable Objects Real-Time Backend Guide](/articles/rork-dev/rork-cloudflare-durable-objects-realtime-backend-guide). For client-side cache design that plays well with the short-TTL edge cache above, see [Switching to Signed URLs Killed My Image Cache](/articles/rork-dev/rork-expo-image-signed-url-stable-cache-key-design). The three fit together without translation layers.
+Polished screens can wait until a single article makes it all the way through. Writing something and reading it in your own app ten minutes later makes the next one easier to start.
