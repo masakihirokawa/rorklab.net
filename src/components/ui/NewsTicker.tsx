@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
+    "NEW — 会員登録のないアプリで、家族との共有リストを守る方法をまとめました。匿名の ID と、締め切りのある招待コードを使います",
+    "PRICE — Gemini 3.8 Flash の導入価格は 12/31 まで。残り2日、アプリ内 AI の上限額を見直しておくと安心です",
     "EXPO59 — Expo SDK 59 の安定版は1月上旬の予定です。試すときは、公開中のアプリと別のブランチに分けておくと安心です",
-    "YEARLY — Rork の有料プランは年払いを選べます。料金は約10か月分、クレジットはこれまでどおり毎月の補充です",
-    "PRICE — Gemini 3.8 Flash の導入価格は 12/31 まで。残り3日、アプリ内 AI の上限額を見直しておくと安心です",
-    "SQLITE — Android で expo-sqlite を閉じるとき、実行中の処理と重なると落ちる、という報告。終わりを待ってから閉じると安心です",
-    "LOGIN — アカウントが中心の機能でなければ、ログインなしで使えるように、と App Store の審査基準は求めています",
-    "PREBUILD — SDK 57 以降の expo prebuild は、ios と android を既定で作り直します。手で直した箇所は先に控えておきましょう",
+    "PASSWORD — iOS で強力なパスワードの提案を断ると、空に見える欄の古い値が残る、という報告。会員登録の画面で試しておくと安心です",
+    "NOMAC — Mac がなくても、Rork のシミュレーターならスマホのブラウザで iPhone アプリの画面を確かめられます",
+    "RECORD — 直してほしい動きは、Rork の画面録画で見せられます。1本60秒までで、そのままチャットに添付されます",
   ],
   en: [
+    "NEW — How to protect a shared list in an app with no sign-up, using anonymous IDs and invite codes that expire",
+    "PRICE — Gemini 3.8 Flash intro pricing ends 12/31. 2 days left to recheck the spend cap on your app's AI features",
     "EXPO59 — Expo plans to ship SDK 59 stable in early January. Try it on a separate branch from your live app",
-    "YEARLY — Paid Rork plans can now be billed yearly for about ten months' price. Credits still refill monthly",
-    "PRICE — Gemini 3.8 Flash intro pricing ends 12/31. 3 days left to recheck the spend cap on your app's AI features",
-    "SQLITE — Closing an expo-sqlite database mid-query can crash Android apps, a developer reports. Let the work finish first",
-    "LOGIN — If accounts aren't central to your app, App Store guidelines say people should be able to use it without a login",
-    "PREBUILD — Since SDK 57, expo prebuild regenerates your ios and android folders by default. Save manual edits first",
+    "PASSWORD — Decline an iOS strong password and a React Native form may keep it while the field looks empty, a developer reports",
+    "NOMAC — No Mac? Rork's cloud simulator lets you try your iPhone app in a browser, even on your phone",
+    "RECORD — Show Rork the bug instead of describing it. Screen recordings run up to 60 seconds and attach to your chat",
   ]
 };
 
