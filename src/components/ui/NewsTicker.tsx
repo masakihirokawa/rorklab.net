@@ -5,18 +5,18 @@ import { useLocale } from "next-intl";
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
     "NEW — 会員登録のないアプリで、家族との共有リストを守る方法をまとめました。匿名の ID と、締め切りのある招待コードを使います",
-    "PRICE — Gemini 3.8 Flash の導入価格は 12/31 まで。残り2日、アプリ内 AI の上限額を見直しておくと安心です",
+    "PRICE — Gemini 3.8 Flash の導入価格は 12/31 まで。残り1日、アプリ内 AI の上限額を見直しておくと安心です",
     "EXPO59 — Expo SDK 59 の安定版は1月上旬の予定です。試すときは、公開中のアプリと別のブランチに分けておくと安心です",
-    "PASSWORD — iOS で強力なパスワードの提案を断ると、空に見える欄の古い値が残る、という報告。会員登録の画面で試しておくと安心です",
-    "NOMAC — Mac がなくても、Rork のシミュレーターならスマホのブラウザで iPhone アプリの画面を確かめられます",
+    "LOGIN — Android でブラウザがあるのにログイン画面が開かない、という報告。端末の再起動で直った例があります",
+    "COMPANION — Rork Companion は、USB でつないだ iPhone にアプリを入れる無料のアプリです。Windows でも Mac でも使えます",
     "RECORD — 直してほしい動きは、Rork の画面録画で見せられます。1本60秒までで、そのままチャットに添付されます",
   ],
   en: [
     "NEW — How to protect a shared list in an app with no sign-up, using anonymous IDs and invite codes that expire",
-    "PRICE — Gemini 3.8 Flash intro pricing ends 12/31. 2 days left to recheck the spend cap on your app's AI features",
+    "PRICE — Gemini 3.8 Flash intro pricing ends 12/31. 1 day left to recheck the spend cap on your app's AI features",
     "EXPO59 — Expo plans to ship SDK 59 stable in early January. Try it on a separate branch from your live app",
-    "PASSWORD — Decline an iOS strong password and a React Native form may keep it while the field looks empty, a developer reports",
-    "NOMAC — No Mac? Rork's cloud simulator lets you try your iPhone app in a browser, even on your phone",
+    "LOGIN — Android login page won't open even with a browser installed? Restarting the phone fixed it for one Expo team",
+    "COMPANION — Rork Companion is a free Windows and Mac app that installs your Swift app on an iPhone over USB",
     "RECORD — Show Rork the bug instead of describing it. Screen recordings run up to 60 seconds and attach to your chat",
   ]
 };
