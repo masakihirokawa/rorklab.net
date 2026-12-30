@@ -1,339 +1,288 @@
 ---
-title: "Measuring Hermes Bytecode Delta Updates: One Added Module Cost 29x More Than One Changed Line"
+title: "What Actually Makes an OTA Patch Big? Re-measuring Hermes Bytecode Diffs on a Real App Bundle"
 slug: "hermes-bytecode-delta-update-module-append-measurement"
 category: "rork-dev"
 level: "advanced"
 premium: true
 date: "2026-08-09T11:00"
+updated: "2026-12-30T20:05"
 author: "Rork Lab"
-description: "I measured OTA delta sizes against a 2.4MB Hermes bytecode bundle. Changing one line cost 2,104 bytes; adding one module cost 61,197. The widely repeated advice about stable module IDs turned out to matter least."
+description: "One edited English label can cost 190 KB as an OTA patch. I re-measured with React Native 0.89's Hermes and a real app bundle, retracted my earlier conclusion, and wrote down when Expo's bundle diffing applies, how to spot full downloads, and a script for your own exports."
 tags: ["Hermes", "EAS Update", "OTA", "Expo", "React Native"]
 highlights:
-  - "A measured table comparing bsdiff and zstd delta sizes across four kinds of change to the same bundle"
-  - "Why stabilizing module IDs — the standard advice — barely moved delta size, and what the numbers say instead"
-  - "The bundle split that took a delta from 61,197 bytes down to 1,247, with runnable measurement scripts"
+  - "A measured table from a real app bundle: what a label edit, a number, a new module, and a 60-line component each cost as a patch"
+  - "How changing nothing but the length of a file name moved a patch from 2 KB to 61 KB, and which conclusions synthetic data cannot support"
+  - "When Expo's bundle diffing applies, plus a ready-to-run script that compares two exports and prints the patch size"
 ---
 
-There was a month where a copy tweak — one string, one line — shipped as a surprisingly heavy OTA update.
+An earlier version of this article had a sentence in bold: "A bytecode delta is decided less by what you added than by where you added it."
 
-As an indie developer running several apps, I find EAS bandwidth adds up in a quiet way. A one-word change pulling tens of kilobytes felt wrong, and "felt wrong" is not something I enjoy leaving in that state.
+I'm retracting it.
 
-So I built a small measurement rig instead of theorizing. Synthesize a bundle, compile it to Hermes bytecode, and line up the delta size for each kind of change.
+What sent me back was the compiler version. I had measured with `hermes-engine-cli` 0.12, which doesn't even emit the same bytecode version as Hermes V1, the engine React Native uses today. So I took a current compiler and the bundle of a real app and started over. More numbers disappeared than survived.
 
-Two of my predictions turned out to be wrong.
+Here is where I landed. **The size of an OTA patch is not proportional to how much code you changed.** Editing one English label can cost 190 KB, while adding one number to a style costs 11 KB. Even so, the label edit is about a tenth of the 1.9 MB full download. The effort is better spent on **keeping patches in play** than on shaving them down.
 
-## What I was actually trying to measure
+## First, check that you're set up to receive patches
 
-The bandwidth cost of an OTA update comes down to one number: how many bytes separate the previous version from the new one.
+Expo's OTA updates now support diffing out of the box, so you don't need to build a pipeline. Expo Update (formerly EAS Update) generates patches with bsdiff and the device applies them. These are the conditions in the official [Bundle diffing](https://docs.expo.dev/eas-update/bundle-diffing/) page as of December 2026.
 
-Ship the whole JS bundle and you pay the gzipped size every time. Ship a delta and you should pay something proportional to how much actually changed. That expected proportionality is the whole appeal of Hermes bytecode diffing.
+<table>
+<thead>
+<tr><th>Expo SDK</th><th>From one published update to the next</th><th>From the embedded bundle of a fresh install to the first update</th></tr>
+</thead>
+<tbody>
+<tr><td>54 and earlier</td><td>Not available</td><td>Not available</td></tr>
+<tr><td>55</td><td>Opt in by setting <code>enableBsdiffPatchSupport</code> to <code>true</code></td><td>Experimental, enabled with an environment variable</td></tr>
+<tr><td>56 and 57</td><td>On by default</td><td>Experimental, enabled with an environment variable</td></tr>
+<tr><td>58 and later</td><td>On by default</td><td>Expo Build uploads the embedded bundle for you; nothing to configure</td></tr>
+</tbody>
+</table>
 
-What I wanted to know was where the proportionality breaks.
+On SDK 55, add this to `app.json`. `expo-updates` reads it from the native side, so it takes effect with your next store build, not with an update.
 
-My prediction going in: Metro numbers its modules sequentially, so adding one module shifts every ID after it. Those shifted IDs sit inside dependency arrays across the whole file, so the delta smears out and balloons. Fix it with a stable `createModuleIdFactory` and the problem goes away.
-
-That prediction did not survive the measurement.
-
-## Building the rig
-
-Comparing two real builds mixes changes together and makes attribution impossible. So I generated a synthetic bundle shaped like Metro output.
-
-480 modules, each with 34 small functions and 28 dependency lookups, emitted as `__d(function(g,r,i,a,m,e,d){...}, ID, [DEPS]);`. That produced roughly 1.97MB of JavaScript, which Hermes compiled into about 2.40MB of bytecode — the same order of magnitude as the real bundles I ship.
-
-```python
-# gen.py — run with python3 gen.py
-# requires: pip install bsdiff4 --break-system-packages
-import random, hashlib, gzip, json, bsdiff4
-
-random.seed(20260809)
-N = 480
-NAMES = [f"src/features/{chr(97 + i % 26)}{i}/module{i}" for i in range(N)]
-
-def body(i, tweak=False):
-    """A module body with enough bulk to resemble real Metro output."""
-    lines = ["'use strict';Object.defineProperty(e,'__esModule',{value:!0});"]
-    for k in range(28):
-        lines.append(f"var _v{k}=r(d[{k % 6}]).default;")
-    # only this one string literal changes when tweak=True
-    label = "saved to library" if tweak else "saved"
-    lines.append(f"var LABEL_{i}='{label}';")
-    for k in range(34):
-        lines.append(
-            f"function h{i}_{k}(a,b){{var s=a+{k}*{i};if(s>{k * 7 + 3})"
-            f"{{return _v{k % 28}(s,'k{k}');}}return b?b(s):s;}}"
-        )
-    exports = ",".join(f"h{k}:h{i}_{k}" for k in range(34))
-    lines.append(f"e.default={{LABEL:LABEL_{i},{exports}}};")
-    return "".join(lines)
-
-def build(ids, order, tweak_at=None, extra=None, extra_pos=None):
-    """ids maps module index -> module ID (numeric or string)."""
-    out = []
-    for idx in order:
-        deps = [ids[(idx + 1 + j) % N] for j in range(6)]
-        out.append(
-            f"__d(function(g,r,i,a,m,e,d){{{body(idx, tweak=(idx == tweak_at))}}},"
-            f"{json.dumps(ids[idx])},{json.dumps(deps)});\n"
-        )
-    if extra is not None:
-        out.insert(len(out) if extra_pos is None else extra_pos, extra)
-    return ("var __d=function(){};\n" + "".join(out)).encode()
-
-order = list(range(N))
-num_ids = {i: i for i in order}
-hash_ids = {i: hashlib.sha1(NAMES[i].encode()).hexdigest()[:8] for i in order}
-
-NEW_BODY = 'function(g,r,i,a,m,e,d){"use strict";e.default=function(x){return x*2;};}'
-new_num = f'__d({NEW_BODY},480,[]);\n'
-new_hash = f'__d({NEW_BODY},{json.dumps(hashlib.sha1(b"src/features/new/doubler").hexdigest()[:8])},[]);\n'
-
-variants = {
-    "v1":  build(num_ids, order),                    # baseline, numeric IDs
-    "v1c": build(hash_ids, order),                   # baseline, hashed IDs
-    "vA":  build(num_ids, order, tweak_at=300),      # one string literal changed
-    "vB":  build({i: i + 1 for i in order}, order),  # every ID shifted, no code change
-    "vC":  build(num_ids, order, extra=new_num),     # one module appended
-    "vD":  build(hash_ids, order, extra=new_hash),   # same append, hashed IDs
+```json
+{
+  "expo": {
+    "updates": {
+      "enableBsdiffPatchSupport": true
+    }
+  }
 }
-for name, data in variants.items():
-    open(f"{name}.js", "wb").write(data)
-    print(f"{name}.js  {len(data):,} B  gzip={len(gzip.compress(data, 9)):,} B")
 ```
 
-For the bytecode step I used the real Hermes compiler. `hermes-engine-cli` ships a Linux `hermesc` binary, so none of this requires a Mac.
+If you're on SDK 55 to 57 and want fresh installs to get a patch on their first update too, set the variable in your `eas.json` build profile.
+
+```json
+{
+  "build": {
+    "production": {
+      "channel": "production",
+      "env": {
+        "EAS_UPDATE_EXPERIMENTAL_UPLOAD_EMBEDDED_BUNDLE": "1"
+      }
+    }
+  }
+}
+```
+
+The embedded bundle is uploaded only when the profile has a `channel`. Development builds and iOS Simulator builds are skipped.
+
+## What I measured
+
+Last time I generated a synthetic bundle shaped like Metro output. That made it easy to isolate one change, but every function and string followed the same pattern. In too many ways it didn't resemble the real thing.
+
+This time I started from the release bundle of a React Native 0.86 app included in the public [hbc-diff-benchmark](https://github.com/sunnylqm/hbc-diff-benchmark) repository (MIT licensed). It has 1,486 modules. I applied one change at a time, compiled with `hermes-compiler` 260318099.0.9, the version React Native 0.89.1 pins, and diffed with `bsdiff4`.
+
+<table>
+<thead>
+<tr><th>Full size</th><th>Raw</th><th>Gzipped</th></tr>
+</thead>
+<tbody>
+<tr><td>JavaScript text</td><td>3,241,203 B</td><td>823,904 B</td></tr>
+<tr><td>Hermes bytecode</td><td>4,365,131 B</td><td>1,911,687 B</td></tr>
+</tbody>
+</table>
+
+Without a patch, a device downloads something close to the last figure. Read everything below against that 1.9 MB.
+
+## The cost of each change on a real bundle
+
+<table>
+<thead>
+<tr><th>Change</th><th>Text diff</th><th>Bytecode diff</th><th>Share of the full 1.9 MB</th></tr>
+</thead>
+<tbody>
+<tr><td>Nothing</td><td>144 B</td><td>143 B</td><td>0.0%</td></tr>
+<tr><td>Append " v2" to a Chinese heading</td><td>182 B</td><td>3,275 B</td><td>0.2%</td></tr>
+<tr><td>Add one <code>flex:1</code> to a style</td><td>191 B</td><td>11,326 B</td><td>0.6%</td></tr>
+<tr><td>Append a tiny one-function module</td><td>235 B</td><td>30,282 B</td><td>1.6%</td></tr>
+<tr><td>Shift every module ID by one</td><td>6,517 B</td><td>36,397 B</td><td>1.9%</td></tr>
+<tr><td>Replace the heading with an English string already used elsewhere</td><td>—</td><td>84,370 B</td><td>4.4%</td></tr>
+<tr><td>Replace the heading with new English text</td><td>199 B</td><td><strong>157,981 B</strong></td><td>8.3%</td></tr>
+<tr><td>Append " now" to an English button label</td><td>—</td><td><strong>191,215 B</strong></td><td>10.0%</td></tr>
+<tr><td>Add a component of about 60 lines</td><td>7,544 B</td><td>423,954 B</td><td>22.2%</td></tr>
+<tr><td>Add another screen of about 180 lines</td><td>39,216 B</td><td>561,239 B</td><td>29.4%</td></tr>
+</tbody>
+</table>
+
+The button label is where I stopped. One extra word cost six times as much as a whole extra module.
+
+### Why English text is expensive
+
+Bytecode keeps its strings in a table, and instructions refer to them by number. The [react-native-update README](https://github.com/react-native-update/react-native-update#readme) explains that Hermes re-sorts this table on every compile, so a one-line edit renumbers many strings. English copy sits in the same ordering as variable and property names. A new string lands in the middle, and every instruction that uses a later number changes, all over the file.
+
+If renumbering is the cause, pinning the numbers should shrink the patch. Hermes has an option for that, `-base-bytecode`, which takes the previous bytecode as a reference. With it, the new English heading dropped from 157,981 bytes to **8,254 bytes**, and the 60-line component from 423,954 to 57,948. That fits the explanation.
+
+Expo's export doesn't use that option, though. In the published source of `@expo/metro-config` 58.0.29, `hermesc` is called with `-emit-binary`, `-O` and a few others, and no earlier bytecode. It isn't a lever you can pull from an Expo project today.
+
+### "Non-English text is cheap" doesn't hold either
+
+The Chinese heading cost 3 KB, and I was tempted to turn that into a rule. Then I compared the benchmark's own prebuilt files for the same heading edit, compiled with React Native 0.86's Hermes: 95,433 bytes. A Sentry identifier also differs between those files, so the conditions aren't identical. Still, **the same one-line edit came out at 3 KB once and 95 KB another time.** One reading isn't a law.
+
+## What I got wrong, and why
+
+The first version said a one-line change cost 2,104 bytes and one added module 61,197, or 29 times more. On a second run, appending the module cost 2,063 bytes, so I rewrote the conclusion as "position decides."
+
+This time I kept the same synthetic bundle, the same old compiler, the same module and the same position. I changed **only the length of the input file's name**.
+
+<table>
+<thead>
+<tr><th>Input file name</th><th>Hermes 0.12</th><th>Hermes V1 (260318099.0.9)</th></tr>
+</thead>
+<tbody>
+<tr><td>main.js (same as the baseline)</td><td>2,052 B</td><td>3,590 B</td></tr>
+<tr><td>m2.js</td><td>36,671 B</td><td>3,606 B</td></tr>
+<tr><td>mainx.js</td><td>61,192 B</td><td>3,639 B</td></tr>
+<tr><td>mainxxx.js</td><td>36,718 B</td><td>3,608 B</td></tr>
+</tbody>
+</table>
+
+The file name is written into the bytecode. A different length nudged the data after it by a few bytes, and that alone moved the patch thirtyfold. What I had been calling "position" was the name of the file I happened to use in each run. The end looked cheap and the front looked expensive by coincidence.
+
+My stomach sank a little at that table. Measuring twice doesn't help if the same uncontrolled condition is there both times. I'm withdrawing three things:
+
+- The claim that adding one module costs 29 times a one-line change
+- The conclusion that position decides the size
+- The claim that splitting the bundle cuts 98%, since the 61,197 bytes I compared against was a fluke
+
+What remains is a lesson about not carrying ratios from synthetic data into real apps. Shifting every module ID cost around 600 bytes on the synthetic bundle and 36,397 on the real one.
+
+**I hadn't measured the patch. I had measured the condition I forgot to hold still.** I'm leaving that sentence here for the next time I publish a number.
+
+## What I do to reduce the download
+
+### 1. Batch fixes into one update
+
+I measured two English label edits. Published one after the other, they cost 157,981 and 195,657 bytes, about 354 KB in total. Published together, they cost 211,351. You avoid paying for the renumbering twice.
+
+There's a second reason. According to the docs, patches are prepared in advance only against **the update just before the newest one on that channel**. Publish twice in a row, and someone two updates behind gets the full bundle at first. A patch for that older base is generated afterwards, for later requests.
+
+### 2. Expect full downloads in the first few minutes
+
+Patch generation can take a few minutes after you publish, and devices that check in during that window get the full bundle. If the update isn't urgent, start with a small share of people and widen it. I describe that rhythm in [a phased release strategy for Rork apps](/en/articles/rork-dev/rork-phased-release-staged-rollout-hotfix-strategy).
+
+### 3. Leave stable module IDs for later
+
+I once had `createModuleIdFactory` on my schedule because of the usual advice. Shifting every ID on the real bundle cost about 36 KB, less than one English label. It isn't where I'd spend time for bandwidth.
+
+### 4. Don't split the bundle, for now
+
+Splitting does help on a real app. With the 150 modules around the change in their own file, the English heading patch fell from 157,981 to 37,811 bytes, roughly a quarter.
+
+I'm still leaving it alone because of what it takes. Expo's standard export puts the JavaScript for iOS and Android into a single file each, and a comment in `@expo/metro-config` says native production bundles are never split. Shipping two means owning the loading mechanism yourself. The patch has already turned 1.9 MB into 158 KB, and for apps my size, the remaining 120 KB doesn't justify that upkeep.
+
+<table>
+<thead>
+<tr><th>Option</th><th>When to choose it</th><th>My call</th></tr>
+</thead>
+<tbody>
+<tr><td>Use Expo's bundle diffing as is</td><td>You ship with Expo Update on SDK 55 or later</td><td>This is what I use</td></tr>
+<tr><td>Move to an update service that pins string numbers</td><td>You update several times a day and bandwidth dominates your bill</td><td>I don't update often enough to justify moving</td></tr>
+<tr><td>Split the bundle yourself</td><td>Someone can maintain the loader</td><td>Passed</td></tr>
+</tbody>
+</table>
+
+## Measure your own exports
+
+Only your app can give you your numbers. Before publishing, export the previous state and the new one, then compare.
 
 ```bash
-npm install hermes-engine-cli
-H=./node_modules/hermes-engine-cli/linux64-bin/hermesc
-chmod +x "$H"
-for f in v1 v1c vA vB vC vD; do
-  "$H" -emit-binary -O -out "$f.hbc" "$f.js"
-done
-ls -l *.hbc
-```
+# Export the code as it was when you last published
+npx expo export --platform ios --output-dir dist-old
+# Export again with today's changes
+npx expo export --platform ios --output-dir dist-new
 
-I ran two different differs: `bsdiff4`, which subtracts bytes before compressing, and `zstd --patch-from`, which is LZ-based. Drawing conclusions from a single differ means mistaking one implementation's quirks for a law.
+python3 -m pip install bsdiff4
+python3 ota_delta.py dist-old dist-new
+```
 
 ```python
-# measure.py
-import bsdiff4, subprocess, os
+# ota_delta.py - compare two exports: patch size next to full size
+import gzip
+import sys
+from pathlib import Path
 
-def bs(a, b):
-    return len(bsdiff4.diff(open(a, "rb").read(), open(b, "rb").read()))
-
-def zs(a, b):
-    subprocess.run(["zstd", "-19", "--long=27", f"--patch-from={a}", b,
-                    "-o", "/tmp/p.zst", "-f", "-q"], check=True)
-    return os.path.getsize("/tmp/p.zst")
-
-cases = [
-    ("one string literal changed", "v1", "vA"),
-    ("all module IDs shifted",     "v1", "vB"),
-    ("one module appended",        "v1", "vC"),
-    ("one module appended (hash)", "v1c", "vD"),
-]
-for label, a, b in cases:
-    print(f"{label:30s} JS_bsdiff={bs(a+'.js', b+'.js'):>7,}  "
-          f"HBC_bsdiff={bs(a+'.hbc', b+'.hbc'):>7,}  "
-          f"HBC_zstd={zs(a+'.hbc', b+'.hbc'):>7,}")
-```
-
-## The numbers
-
-The baseline bundle came out at 1,965,412 bytes of JavaScript (151,037 gzipped) and 2,403,772 bytes of bytecode (374,232 gzipped). Ship it whole and even a one-character fix costs you 151KB or 374KB.
-
-Here is what the deltas looked like.
-
-<table>
-<thead>
-<tr><th>Change</th><th>JS text / bsdiff</th><th>Bytecode / bsdiff</th><th>Bytecode / zstd</th></tr>
-</thead>
-<tbody>
-<tr><td>One string literal changed</td><td>191 B</td><td><strong>2,104 B</strong></td><td>67,592 B</td></tr>
-<tr><td>All module IDs shifted</td><td>456 B</td><td><strong>589 B</strong></td><td>32,696 B</td></tr>
-<tr><td>One module appended (numeric IDs)</td><td>264 B</td><td><strong>61,197 B</strong></td><td>80,064 B</td></tr>
-<tr><td>One module appended (hashed IDs)</td><td>—</td><td>5,617 B</td><td>109,846 B</td></tr>
-</tbody>
-</table>
-
-I stared at that table for a while. The row I had been worried about produced the smallest number on the board.
-
-## Wrong prediction #1: stable module IDs barely mattered
-
-"Metro IDs are sequential, so adding a module shifts everything after it — switch to path-derived stable IDs with `createModuleIdFactory`" is advice you see everywhere. I believed it.
-
-But shifting every module ID while changing no code at all (row two) produced a **589-byte** bytecode delta. That is smaller than changing a single string literal.
-
-The reason is in how bsdiff works. It can express more than "copy this matching run" — it can also say "take the old bytes and add this offset." When `301` becomes `302` and `302` becomes `303` across the file, the difference values form a long, uniform run. Uniform runs compress away to almost nothing.
-
-In other words, a uniform ID shift is exactly the shape of change a byte-subtracting differ handles best. Fixing it moves your payload almost not at all.
-
-I had a `metro.config.js` change scheduled to implement stable IDs. Without measuring, I would have spent half a day on something worth 589 bytes.
-
-## Wrong prediction #2: the choice of differ was decisive for bytecode
-
-The second surprise was that the same change landed an order of magnitude apart depending on the differ.
-
-One changed string: 2,104 bytes with bsdiff, 67,592 bytes with `zstd --patch-from`. Roughly 32x apart.
-
-On the JS text, the same change measured 191 bytes with bsdiff and 202 bytes with zstd. Effectively identical.
-
-The gap exists because bytecode embeds offsets inside itself. Add one function and every table entry pointing past it shifts, scattering thousands of slightly-changed integers across the file. An LZ-based differ can only express "copy this matching run," so it cannot absorb thousands of values that each moved by one. A byte-subtracting differ folds them into near-zero difference runs.
-
-**If you ship JS text, the choice of differ hardly matters. If you ship bytecode, it is the single biggest fork in the road.** Build a delta pipeline on the wrong side of that fork and most of the benefit of diffing disappears.
-
-## The real culprit was adding a module at all
-
-That leaves row three. Appending one module — at the end, changing nothing else — produced a 61,197-byte delta. About 29x the cost of changing a string literal.
-
-The same change on the JS text costs 264 bytes. Compiling to bytecode turns "add a module," one of the most routine things you do, into an unusually expensive operation in bandwidth terms.
-
-My first pass concluded here that position made no difference. A later re-run retired that sentence, and I have kept the correction in the next section. Row two does still rule out ID shifting as the cause.
-
-What remains is the function table. A Hermes bytecode file carries a header entry for every function; this bundle contained 16,802 of them. Adding one module adds two functions, which lengthens that header region and pushes the entire bytecode body downstream. All 16,802 header offsets get rewritten. That pile of tiny rewrites is the 61KB.
-
-The hashed-ID row drops to 5,617 bytes, but zstd reverses the ordering (109,846 bytes). When two differs disagree on direction there is no reproducible effect to act on, so I am leaving that row in as a curiosity rather than a recommendation. What a measurement fails to establish is worth reporting as plainly as what it does.
-
-## Re-running it on a different build moved a whole column
-
-After writing the above, I ran the same rig again in a different environment — the Linux `hermesc` (LLVH 8.0.0svn), with the generator untouched down to the character. Numbers only settle once you have tried to knock over your own table.
-
-The baseline held. Bytecode size landed on 2,403,772 bytes exactly, the ID-shift-only delta measured 581 bytes against 589 the first time, and the one-line string change measured 2,063 against 2,104. Those two rows did not care which build of the compiler produced them.
-
-Row three did.
-
-<table>
-<thead>
-<tr><th>Change</th><th>Re-run (bsdiff)</th><th>First run</th></tr>
-</thead>
-<tbody>
-<tr><td>One string literal changed</td><td>2,063 B</td><td>2,104 B</td></tr>
-<tr><td>All module IDs shifted</td><td>581 B</td><td>589 B</td></tr>
-<tr><td>One module <strong>appended at the end</strong> (numeric IDs)</td><td><strong>2,063 B</strong></td><td>61,197 B</td></tr>
-<tr><td>One module <strong>inserted at the front</strong> (numeric IDs)</td><td><strong>61,788 B</strong></td><td>—</td></tr>
-<tr><td>Inserted at the front, existing IDs shifted too</td><td>3,812 B</td><td>—</td></tr>
-<tr><td>One module appended at the end (hashed IDs)</td><td>64,511 B</td><td>5,617 B</td></tr>
-</tbody>
-</table>
-
-Appending at the end came out at exactly the same 2,063 bytes as editing one string. The output files hash differently, so the match is a coincidence — but the order of magnitude is the point: adding a module at the tail costs about what fixing a typo costs.
-
-What actually drove the spread was position. Append at the end and both the function table and the body grow from the back, so no existing offset moves. Insert at the front and every function body downstream slides, which rewrites the table wholesale. My original line — "position made no difference" — was a measurement error on my part: I never separated the front-insertion case out as its own condition.
-
-Hashed IDs appended at the end still cost 64,511 bytes, which I read as the new eight-character string wedging into the string table and moving every string offset after it. That part is inference from the file format; I have not confirmed it.
-
-**A bytecode delta is decided less by what you added than by where you added it.** It took two passes over my own table to arrive at that sentence.
-
-The awkward part is that real projects do not get to choose the position. Metro numbers modules in import-resolution order, so adding one screen routinely lands the insertion somewhere in the middle. If you cannot pick the position, the only move left is to shrink the region that can move — which is exactly why the split in the next section works.
-
-```bash
-# Isolate the effect of position alone (reusing gen.py)
-python3 - <<'GEN'
-exec(open('gen.py').read().split('variants =')[0])
-open('tail.js','wb').write(build(num_ids, order, extra=new_num))               # appended
-open('head.js','wb').write(build(num_ids, order, extra=new_num, extra_pos=0))  # inserted
-GEN
-H=./node_modules/hermes-engine-cli/linux64-bin/hermesc
-for f in tail head; do "$H" -emit-binary -O -out "$f.hbc" "$f.js"; done
-python3 - <<'CMP'
 import bsdiff4
-d = lambda a, b: len(bsdiff4.diff(open(a, 'rb').read(), open(b, 'rb').read()))
-print("appended = {:,} B".format(d('v1.hbc', 'tail.hbc')))
-print("inserted = {:,} B".format(d('v1.hbc', 'head.hbc')))
-CMP
+
+
+def bundles(root):
+    """platform name -> bundle paths"""
+    found = {}
+    for path in Path(root).glob("_expo/static/js/*/*"):
+        if path.suffix in (".hbc", ".js"):
+            found.setdefault(path.parent.name, []).append(path)
+    return found
+
+
+old, new = bundles(sys.argv[1]), bundles(sys.argv[2])
+if not old or not new:
+    sys.exit("No bundles found. Pass the output directories of npx expo export")
+
+for platform in sorted(old.keys() & new.keys()):
+    if len(old[platform]) != 1 or len(new[platform]) != 1:
+        print(f"{platform}: more than one file; compare them pair by pair")
+        continue
+    a, b = old[platform][0].read_bytes(), new[platform][0].read_bytes()
+    patch, full = len(bsdiff4.diff(a, b)), len(gzip.compress(b, 9))
+    print(f"{platform:<8} patch={patch:>9,} B  full(gzip)={full:>9,} B  {patch / full:.1%}")
 ```
 
-## What worked: splitting the bundle cut 98%
+This is the output with two of the benchmark's files placed in folders shaped like an export:
 
-If the cause is "the whole function table shifts," the fix is to shrink what can shift. Put the parts that rarely change and the parts that change every release into separate bytecode files.
-
-I moved 400 modules into a vendor bundle, kept 80 in the app bundle, and appended the new module only on the app side.
-
-```bash
-python3 - <<'PY'
-exec(open('gen.py').read().split('variants =')[0])
-vendor, app = list(range(400)), list(range(400, 480))
-open('vendor1.js','wb').write(build(num_ids, vendor))
-open('app1.js','wb').write(build(num_ids, app))
-open('vendor2.js','wb').write(build(num_ids, vendor))           # unchanged
-open('app2.js','wb').write(build(num_ids, app, extra=new_num))  # one module added
-PY
-H=./node_modules/hermes-engine-cli/linux64-bin/hermesc
-for f in vendor1 app1 vendor2 app2; do "$H" -emit-binary -O -out "$f.hbc" "$f.js"; done
-python3 -c "
-import bsdiff4
-d=lambda a,b: len(bsdiff4.diff(open(a,'rb').read(),open(b,'rb').read()))
-v,a=d('vendor1.hbc','vendor2.hbc'), d('app1.hbc','app2.hbc')
-print(f'vendor={v:,} B  app={a:,} B  total={v+a:,} B')
-"
+```text
+android  patch=   95,433 B  full(gzip)=1,915,202 B  5.0%
 ```
 
-The result:
+The percentage is there because it's what the decision rests on. Expo serves a patch only when it's meaningfully smaller than the full bundle, so a high ratio suggests people may get the whole thing. Server-side compression may differ from gzip on your machine; treat the figures as estimates.
+
+## When patches aren't being used
 
 <table>
 <thead>
-<tr><th>Layout</th><th>Total delta</th><th>vs. single bundle</th></tr>
+<tr><th>Symptom</th><th>Likely cause</th><th>How to check</th><th>Fix</th></tr>
 </thead>
 <tbody>
-<tr><td>Single bundle (2.40MB)</td><td>61,197 B</td><td>—</td></tr>
-<tr><td>Split: vendor 2.00MB + app 0.40MB</td><td><strong>1,247 B</strong></td><td><strong>-98.0%</strong></td></tr>
+<tr><td>Every update downloads in full</td><td>SDK 55 without the setting, or a store build older than the setting</td><td>Compare the <code>app.json</code> change with the date of the live build</td><td>Add the setting, rebuild, and release to the store</td></tr>
+<tr><td>Only fresh installs download in full</td><td>The embedded bundle was never uploaded</td><td>Look for that build in <code>eas update:embedded:list</code></td><td>Move to SDK 58, or set the variable and rebuild</td></tr>
+<tr><td>Full downloads spike on days with several updates</td><td>Devices are coming from two or more updates back</td><td>Count that day's publishes and the gaps between them</td><td>Batch fixes and publish less often</td></tr>
+<tr><td>A check right after publishing gets the full bundle</td><td>The patch isn't ready yet</td><td>Wait a few minutes and try another device</td><td>Nothing to change; it resolves itself</td></tr>
+<tr><td>Only big feature updates download in full</td><td>The patch wasn't small enough</td><td>Look at the ratio from <code>ota_delta.py</code></td><td>Accept it, or move the feature to a store release</td></tr>
 </tbody>
 </table>
 
-Splitting has its own trap. Even when the vendor source is effectively unchanged, a different dependency resolution order produces different bytecode. In production I now record the vendor bundle hash on every release so I can see when it was rebuilt without my intending it.
+To see whether a device applied a patch, read the `expo-updates` logs. The docs say to look for an entry reporting that the patch was applied successfully. Call this from a developer-only screen:
 
-The breakdown was 217 bytes for vendor and 1,030 for the app bundle. That 217 is bsdiff's fixed header cost even for byte-identical input — I confirmed with `cmp` that the two vendor files match exactly.
+```ts
+import * as Updates from "expo-updates";
 
-The mechanism is simple. The function-table shift is now confined to the 0.40MB app bundle. The 2.00MB vendor bundle is untouched.
+// Returns entries from the last hour that mention a patch
+export async function readPatchLogs() {
+  const entries = await Updates.readLogEntriesAsync(60 * 60 * 1000);
+  return entries
+    .filter((e) => /patch/i.test(e.message))
+    .map((e) => `${new Date(e.timestamp).toISOString()} ${e.level} ${e.message}`);
+}
+```
 
-The part worth getting right is where you draw the line: split by **change frequency**, not by feature or layer. React, React Native, navigation, state management — anything that only moves when you bump the SDK — goes on one side. Screens and business logic go on the other. That single decision changes your per-release payload by two orders of magnitude.
+Without a device at hand, open the update group on the Expo website and select a platform to see its patch status.
 
-Splitting is one decision; where to cut is another, so I measured that too. I pinned the most expensive condition — one module inserted at the front of the app bundle — and varied only how large the app side was.
+## Three common misreadings
 
-<table>
-<thead>
-<tr><th>Modules on the app side</th><th>App bytecode</th><th>Vendor delta</th><th>App delta</th><th>Total</th></tr>
-</thead>
-<tbody>
-<tr><td>40</td><td>0.20 MB</td><td>228 B</td><td>1,021 B</td><td><strong>1,249 B</strong></td></tr>
-<tr><td>80</td><td>0.40 MB</td><td>224 B</td><td>1,406 B</td><td><strong>1,630 B</strong></td></tr>
-<tr><td>160</td><td>0.80 MB</td><td>230 B</td><td>1,821 B</td><td><strong>2,051 B</strong></td></tr>
-<tr><td>240</td><td>1.20 MB</td><td>223 B</td><td>2,303 B</td><td><strong>2,526 B</strong></td></tr>
-</tbody>
-</table>
+**"A one-line fix means a one-line patch."** For plain text, yes: around 200 bytes. In bytecode, the table above has a one-line edit at 190 KB.
 
-Six times the app bundle bought only 2.3 times the delta. Set against 61,788 bytes for the single bundle, every row here is rounding error.
+**"A big patch means something is misconfigured."** String renumbering comes from how Hermes works. In an Expo project, no setting removes it.
 
-That took a weight off. Agonizing over the exact boundary does not pay. What matters is that you split at all; where you split is a second-order adjustment — as long as a megabyte or so stays on the vendor side, let your dependency graph decide the line. I had started sorting screens by "how thin can the app side get," and I gave that time back to something else.
+**"With patches I can ship big features freely."** A 60-line component cost a fifth of the full bundle, and one more screen brought it close to 30%. The amount people are asked to absorb at once grows too, not just the bytes.
 
-## Turning this into an operating rule
+## What I didn't measure
 
-Here is how the results translated into my own checklist.
+This is one app, with one change at a time, so don't expect the same values from yours. I haven't checked the size of the patches Expo's servers actually produced or the traffic on a device. I compiled with the Linux build of the compiler, so details may differ from a store build.
 
-1. **Confirm what you are actually shipping.** If you ship JS text, most of this is irrelevant; your deltas live in the 191–264 byte range and there is nothing to optimize. This article starts mattering the moment you move to bytecode diffing.
-2. **Verify your differ subtracts bytes.** If you build a delta pipeline yourself and pick an LZ-based differ, a one-line change will ship tens of kilobytes and you have thrown away most of the point.
-3. **Split the bundle by change frequency.** Dependencies on one side, app code on the other. This is the single highest-leverage change, and the boundary does not need precision — 0.20 MB and 1.20 MB app sides finished within 1.3KB of each other.
-4. **Deprioritize module ID stability.** Worth 589 bytes in this measurement. Do it for build reproducibility if you like; do not do it for bandwidth.
-5. **Log the actual delta size on every release.** One line per release. When a number jumps, you will know what you did that day.
+## Where to start
 
-If you can choose where a module lands, the tail is the cheap end — though Metro's resolution order rarely leaves that up to you, which is why splitting beats hoping for a good position. Unlike an App Store release, an OTA goes out with almost no friction, which is exactly why this class of cost stays invisible. One operational habit shifted for me as a result. Adding a single dependency can cost more bandwidth than rewriting a hundred lines of your own code. "Small addition" and "small change" carry very different prices in OTA terms, and I have become noticeably more deliberate about pulling in libraries.
+Before your next OTA update, run `ota_delta.py` once and write the ratio down. Once a few of those lines pile up, "let's batch this one" stops being a hunch.
 
-Delivery problems are a separate axis from size. I have written up [what to check when an EAS Update ships but nothing changes](/articles/rork-dev/rork-eas-update-ota-not-reflecting-troubleshooting) and [how to structure a staged rollout](/articles/rork-dev/ota-update-staged-rollout) separately — keeping size and reachability apart makes root-causing much faster.
+After size, the next worry is usually an update that crashes at launch. I cover that separately in [what to do when an OTA update makes iOS crash on every launch](/en/articles/app-dev/expo-updates-ios-ota-throws-at-launch-loop-republish-before-embedded-rollback).
 
-## Where this measurement stops
-
-To be straight about it: the bundle is synthetic. Real code has different function granularity and different string-reuse patterns, so you cannot lift these absolute numbers into your own project.
-
-The ratios are structural, though, and I think they hold as an order-of-magnitude guide. "Adding a module costs one to two orders more than changing a string" and "splitting removes most of that" follow from having a function table at all.
-
-Measuring your own bundle is the reliable move. Swap the generation step in `gen.py` for a read of your real bundle and the rest of the scripts run unchanged.
-
-## What the measurement taught me
-
-Had I optimized by intuition, I would have shipped a `createModuleIdFactory` implementation and felt good about a change worth almost nothing.
-
-The levers that actually mattered were on the side I was not looking at: which differ you use, where you cut the bundle, and where the new module lands. All three are duller than module IDs and all three matter far more.
-
-The other thing I took away was the habit of re-measuring my own published table. The sentence where I decided position was irrelevant did not survive a second run. **Numbers you publish deserve one more pass from the person who published them.** That order I keep, even in a busy week.
-
-The runs where the numbers contradict you teach the most. This was one of those. Thank you for reading.
+I'm starting over with that one line per update myself.
