@@ -5,7 +5,7 @@ interface Props {
   params: Promise<{ locale: string }>;
 }
 
-// 事実の正本: dolice.net とアーティストプロファイル（Dolice/_documents/Artist Documents/ARTIST_PROFILE_JA/EN.md）。2026-11-04 に同期
+// 事実の正本: dolice.net とアーティストプロファイル（Dolice/_documents/Artist Documents/ARTIST_PROFILE_JA/EN.md）。2026-12-31 に同期
 const META = {
   ja: {
     title: "運営者について — Rork Lab",
@@ -247,22 +247,49 @@ const APPS = [
     ja: "浮世絵壁紙", en: "Ukiyo-e Wallpapers", page: "ukiyoe-wallpapers",
     ios: "https://apps.apple.com/app/id835559799",
     android: "https://play.google.com/store/apps/details?id=net.dolice.ukiyoe",
-    noteJa: "北斎・広重・歌麿・写楽ほか2,000点以上。古紙の皺や染みを AI に頼らず手作業で修復",
-    noteEn: "2,000+ masterpieces by Hokusai, Hiroshige, Utamaro, and Sharaku, restored by hand without AI",
+    noteJa: "北斎・広重・歌麿・写楽ほか4,000点以上。古紙の皺や染みを AI に頼らず手作業で修復",
+    noteEn: "4,000+ masterpieces by Hokusai, Hiroshige, Utamaro, and Sharaku, restored by hand without AI",
   },
   {
     ja: "引き寄せの法則", en: "Law of Attraction", page: "law-of-attraction",
-    ios: "https://apps.apple.com/app/id841157677", android: "",
+    ios: "https://apps.apple.com/app/id841157677",
+    android: "https://play.google.com/store/apps/details?id=net.dolice.affirmations",
     noteJa: "望みを言葉にし、毎日それに立ち返るための願望実現サポートアプリ",
     noteEn: "Put a wish into words and return to it every day",
   },
   {
     ja: "リラックス・ヒーリング", en: "Relaxing Healing", page: "relaxing-healing",
-    ios: "https://apps.apple.com/app/id694492667", android: "",
+    ios: "https://apps.apple.com/app/id694492667",
+    android: "https://play.google.com/store/apps/details?id=net.dolice.healing",
     noteJa: "ヒーリング音楽と環境音。タイマーとともに音が少しずつ遠ざかる睡眠・リラックスアプリ",
     noteEn: "Healing music and ambient sounds that fade gently with a sleep timer",
   },
 ];
+
+// 作品集（Kindle 版）。ASIN の正本は Dolice/_documents/_renewal/_build/book_config.py（.co.jp と .com で共通）
+const BOOKS = [
+  { ja: "日本語版", en: "Japanese Edition", title: "廣川政樹 作品集", asin: "B0HTZKBXMT" },
+  { ja: "英語版", en: "English Edition", title: "Masaki Hirokawa: Works", asin: "B0HTX31GB7" },
+  { ja: "日英バイリンガル版", en: "Bilingual Edition", title: "廣川政樹 作品集 / Masaki Hirokawa Works", asin: "B0HWPGTTSJ" },
+];
+
+function BookList({ isJa }: { isJa: boolean }) {
+  return (
+    <p>
+      {BOOKS.map((b, i) => (
+        <span key={b.asin}>
+          {i > 0 && <br />}
+          <strong>{b.title}</strong>
+          {isJa ? `（${b.ja}）` : ` (${b.en})`}
+          {" — "}
+          <Ext href={`https://www.amazon.${isJa ? "co.jp" : "com"}/dp/${b.asin}`}>{isJa ? "Amazon.co.jp" : "Amazon.com"}</Ext>
+        </span>
+      ))}
+      <br />
+      <Ext href={isJa ? "https://dolice.net/book/" : "https://dolice.net/en/book/"}>{isJa ? "作品集の特設ページ" : "About the book"}</Ext>
+    </p>
+  );
+}
 
 function AppList({ isJa }: { isJa: boolean }) {
   return (
@@ -273,12 +300,8 @@ function AppList({ isJa }: { isJa: boolean }) {
           <strong>{isJa ? a.ja : a.en}</strong>
           {" — "}
           <Ext href={a.ios}>iOS</Ext>
-          {a.android && (
-            <>
-              {" / "}
-              <Ext href={a.android}>Android</Ext>
-            </>
-          )}
+          {" / "}
+          <Ext href={a.android}>Android</Ext>
           {" / "}
           <Ext href={`https://dolice.net/${isJa ? "" : "en/"}apps/${a.page}/`}>{isJa ? "詳細" : "Details"}</Ext>
           <br />
@@ -359,19 +382,22 @@ function JaContent() {
       {/* Bio */}
       <h2>略歴</h2>
       <p>
-        1997年に独学でWebデザインとプログラミングを学び始め、1999年に株式会社国和システムへDTPオペレーターとして入社。2002年には株式会社NTT DATAにてプログラマー／システムエンジニアとして基幹システム開発に従事し、2005年よりフリーランスとして独立しました。以降、Webデザイン、プログラミング、グラフィック制作、インタラクティブムービー制作など、幅広い領域で活動を展開しています。
+        廣川政樹は、日本の現代美術家であり、UI/UX デザイナー、アプリ開発者でもあります。フォトコラージュによる美術作品を軸に、デジタルメディアやアプリの制作まで、自ら手がけています。
+      </p>
+      <p>
+        1997年に独学でWebデザインとプログラミングを学び始め、2000年に株式会社国和システムへDTPオペレーターとして入社。2002年には株式会社NTT DATAにてプログラマー／システムエンジニアとして基幹システム開発に従事し、2005年よりフリーランスとして独立しました。以降、Webデザイン、プログラミング、グラフィック制作、インタラクティブムービー制作など、幅広い領域で活動を展開しています。
       </p>
       <p>
         2006年、MTV SO-ZO コンペティション（AMD 協賛）にてWebスクリーンセーバー部門優秀賞を受賞し、同年より国内外での展示を開始。2008年以降は、グラフィック専門誌やデザイン書籍への寄稿・執筆を多数手がけてきました。
       </p>
       <p>
-        2011年にはテクニカルアーティストとしてゲーム開発に参加し、2013年には独立系スマートフォンアプリ事業を開始。現在に至るまで累計5,000万ダウンロードを超え、月間アクティブユーザー300万人超のユーザーに支えられながら、開発・グローバルマーケティング・運営を継続しています。
+        2011年にはテクニカルアーティストとしてゲーム開発に参加し、2013年には独立系スマートフォンアプリ事業を開始。これまでに累計5,000万ダウンロード、月間300万人を超える方に使われ、開発から海外向けの展開、運営までを一人で担っています。
       </p>
       <p>
-        2019年よりグラフィックアート制作を本格的に再開し、欧州・アジア・米州を中心に国際展への出展を活発化。作品は、人間の意識、美、崩壊の狭間にある象徴的世界を描き出し、夢と現実の境界を詩的にたどります。
+        2019年よりグラフィックアート制作を本格的に再開し、欧州・アジア・米州を中心に国際展への出展を重ねています。作品の根底には、日本特有の祈りがあります。
       </p>
       <p>
-        2021年以降、A’ Design Award、Fondazione Effetto Arte、Contemporary Art Collectors、ITSLIQUID Group など、世界各国の芸術機関から受賞を重ねています。近年では、ギリシャの The Consulate of Humanitarian &amp; Culture による Award of Achievement や、Luxembourg Art Prize における Meritorious Service to the Arts Award などを受けています。
+        2021年以降、A’ Design Award、Fondazione Effetto Arte、Contemporary Art Collectors、ITSLIQUID Group など、各国の芸術機関から賞を受けています。近年は、ギリシャの The Consulate of Humanitarian &amp; Culture による Award of Achievement、Luxembourg Art Prize の Meritorious Service to the Arts Award（5年連続）を受けました。
       </p>
 
       {/* Career */}
@@ -423,8 +449,15 @@ function JaContent() {
       {/* Publications */}
       <h2>掲載誌・書籍（抜粋）</h2>
       <p>
-        Le Musée Plus Magazine Vol. 1〜3、365 Art+ Magazine、365 Art+ Mars City Project Vol. 1、ANTHOLOGY THE LAST DECADE 2015–2025、Imago／Imago 2（Galleria Tilde）、Digital Art Creators、The Best Contemporary Masters 2024、The Luxury Collection of Contemporary Artistry、AATONAU 特集記事、MacPeople、MdN 各誌ほか。
+        Arte de Libre 特集「Where the Eyes Should Be」、Apt Magazine（「Peace / 平和」の紹介記事）、Le Musée Plus Magazine Vol. 1〜3、365 Art+ Magazine、365 Art+ Mars City Project Vol. 1、ANTHOLOGY THE LAST DECADE 2015–2025、Imago／Imago 2（Galleria Tilde）、Digital Art Creators、The Best Contemporary Masters 2024、The Luxury Collection of Contemporary Artistry、AATONAU 特集記事、MacPeople、MdN 各誌ほか。
       </p>
+
+      {/* Books */}
+      <h2>作品集（Kindle 版）</h2>
+      <p style={LEAD}>
+        2009年から2025年までに制作した75点を、自身の言葉とともに収めた作品集です。2026年12月に3冊で出版しました。
+      </p>
+      <BookList isJa />
 
       {/* Interviews */}
       <h2>インタビュー・掲載</h2>
@@ -470,7 +503,7 @@ function JaContent() {
       {/* Apps */}
       <h2>運営中のアプリ</h2>
       <p style={LEAD}>
-        2013年の独立アプリ事業開始以降、継続して運営しているアプリです。累計5,000万ダウンロードを超え、月間300万人を超える方々にご利用いただいています。
+        2013年の独立アプリ事業開始以降、継続して運営しているアプリです。4本とも iPhone・iPad と Android でお使いいただけます。累計5,000万ダウンロードを超え、月間300万人を超える方々にご利用いただいています。
       </p>
       <AppList isJa />
       <p style={{ fontSize: 13 }}>
@@ -536,22 +569,22 @@ function EnContent() {
       {/* Bio */}
       <h2>Biography</h2>
       <p>
-        Masaki Hirokawa is a Japanese multidisciplinary artist, UI/UX designer, and app developer whose practice bridges visual art, digital media, and interactive technology.
+        Masaki Hirokawa is a Japanese contemporary artist who also works as a UI/UX designer and app developer. Photo collage is at the center of his practice, which extends to digital media and the apps he builds himself.
       </p>
       <p>
-        He began self-studying web design and programming in 1997, and joined Kokuwa System Co., Ltd. in 1999 as a DTP operator. In 2002, he worked at NTT DATA Corporation as a programmer and systems engineer, contributing to core system development. In 2005, he became an independent creator and expanded his activities across web design, programming, graphic production, and interactive movie projects.
+        He began self-studying web design and programming in 1997, and joined Kokuwa System Co., Ltd. in 2000 as a DTP operator. In 2002, he worked at NTT DATA Corporation as a programmer and systems engineer, contributing to core system development. In 2005, he became an independent creator and expanded his activities across web design, programming, graphic production, and interactive movie projects.
       </p>
       <p>
         In 2006, he received the Excellence Prize in the Web Screensaver category at the MTV SO-ZO Competition (supported by AMD), marking the beginning of exhibitions in Japan and abroad. From 2008 onward, he contributed to and authored numerous graphic design magazines and books.
       </p>
       <p>
-        In 2011, he participated in game development as a technical artist, and in 2013 he launched an independent smartphone app business. To date, his apps have surpassed 50 million cumulative downloads worldwide, with more than 3 million monthly active users. He continues to lead development, global marketing, and operations.
+        In 2011, he participated in game development as a technical artist, and in 2013 he launched an independent smartphone app business. His apps have since passed 50 million downloads and are used by more than 3 million people each month; he handles everything from development and international releases to day-to-day operations on his own.
       </p>
       <p>
-        Since 2019, Hirokawa has resumed full-scale production of graphic art and has actively exhibited in international shows across Europe, Asia, and the Americas. His works depict a symbolic world at the intersection of human consciousness, beauty, and decay, poetically tracing the boundary between dream and reality.
+        Since 2019, Hirokawa has returned to graphic art in earnest and has shown his work in international exhibitions across Europe, Asia, and the Americas. At the heart of his work lies a distinctly Japanese sense of prayer.
       </p>
       <p>
-        Since 2021, he has received numerous honors from institutions including the A’ Design Award, Fondazione Effetto Arte, Contemporary Art Collectors, and ITSLIQUID Group. In recent years, he has further consolidated international recognition with distinctions such as the Award of Achievement (The Consulate of Humanitarian &amp; Culture, Greece) and the Meritorious Service to the Arts Award (Luxembourg Art Prize).
+        Since 2021, he has received awards from institutions including the A’ Design Award, Fondazione Effetto Arte, Contemporary Art Collectors, and ITSLIQUID Group. In recent years, he received the Award of Achievement from The Consulate of Humanitarian &amp; Culture in Greece and the Meritorious Service to the Arts Award from the Luxembourg Art Prize, five years in a row.
       </p>
 
       {/* Career */}
@@ -603,8 +636,15 @@ function EnContent() {
       {/* Publications */}
       <h2>Selected Publications</h2>
       <p>
-        Le Musée Plus Magazine Vol. 1–3, 365 Art+ Magazine, 365 Art+ Mars City Project Vol. 1, ANTHOLOGY THE LAST DECADE 2015–2025, Imago / Imago 2 (Galleria Tilde), Digital Art Creators, The Best Contemporary Masters 2024, The Luxury Collection of Contemporary Artistry, AATONAU feature article, MacPeople, MdN publications, and others.
+        Arte de Libre (feature “Where the Eyes Should Be”), Apt Magazine (feature on “Peace”), Le Musée Plus Magazine Vol. 1–3, 365 Art+ Magazine, 365 Art+ Mars City Project Vol. 1, ANTHOLOGY THE LAST DECADE 2015–2025, Imago / Imago 2 (Galleria Tilde), Digital Art Creators, The Best Contemporary Masters 2024, The Luxury Collection of Contemporary Artistry, AATONAU feature article, MacPeople, MdN publications, and others.
       </p>
+
+      {/* Books */}
+      <h2>Collected Works (Kindle)</h2>
+      <p style={LEAD}>
+        75 works made between 2009 and 2025, together with his own texts. Published in three editions in December 2026.
+      </p>
+      <BookList isJa={false} />
 
       {/* Interviews */}
       <h2>Interviews &amp; Features</h2>
@@ -650,7 +690,7 @@ function EnContent() {
       {/* Apps */}
       <h2>Mobile Apps in Production</h2>
       <p style={LEAD}>
-        Apps actively maintained since the independent app business launched in 2013. Together they have passed 50 million downloads, with more than 3 million people using them every month.
+        Apps actively maintained since the independent app business launched in 2013. All four are available for iPhone, iPad, and Android. Together they have passed 50 million downloads, with more than 3 million people using them every month.
       </p>
       <AppList isJa={false} />
       <p style={{ fontSize: 13 }}>

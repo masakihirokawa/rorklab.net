@@ -9,7 +9,7 @@ const SNS_LINKS = [
   { label: "Instagram", href: "https://www.instagram.com/dolice/" },
   { label: "Threads", href: "https://www.threads.net/@dolice" },
   { label: "LinkedIn", href: "https://www.linkedin.com/in/dolice/" },
-  { label: "Facebook", href: "https://www.facebook.com/masakihirokawa" },
+  { label: "Facebook", href: "https://www.facebook.com/dolice.masakihirokawa/" },
   { label: "TikTok", href: "https://www.tiktok.com/@masaki.hirokawa" },
   { label: "YouTube", href: "https://www.youtube.com/@dolice.masakihirokawa" },
 ];
