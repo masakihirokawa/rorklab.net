@@ -247,8 +247,8 @@ const APPS = [
     ja: "浮世絵壁紙", en: "Ukiyo-e Wallpapers", page: "ukiyoe-wallpapers",
     ios: "https://apps.apple.com/app/id835559799",
     android: "https://play.google.com/store/apps/details?id=net.dolice.ukiyoe",
-    noteJa: "北斎・広重・歌麿・写楽ほか4,000点以上。古紙の皺や染みを AI に頼らず手作業で修復",
-    noteEn: "4,000+ masterpieces by Hokusai, Hiroshige, Utamaro, and Sharaku, restored by hand without AI",
+    noteJa: "北斎・広重・歌麿・写楽ほか5,000点以上。古紙の皺や染みを AI に頼らず手作業で修復",
+    noteEn: "5,000+ masterpieces by Hokusai, Hiroshige, Utamaro, and Sharaku, restored by hand without AI",
   },
   {
     ja: "引き寄せの法則", en: "Law of Attraction", page: "law-of-attraction",
