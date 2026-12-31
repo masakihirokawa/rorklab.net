@@ -4,20 +4,20 @@ import { useLocale } from "next-intl";
 
 const NEWS_ITEMS: Record<string, string[]> = {
   ja: [
-    "NEW — Companion・Rork Max・TestFlight、実機で試す入口の選び方をまとめました。決め手は「誰の iPhone か」です",
-    "PRICE — Gemini 3.8 Flash の導入価格は 12/31 で終了。1/1 からの単価で、アプリ内 AI の上限額を見直しておくと安心です",
+    "NEW — 機種変更でお気に入りが消えるアプリに、一行の文字で運ぶ引っ越し機能を足す方法をまとめました。アカウントは要りません",
     "EXPO59 — Expo SDK 59 の安定版は1月上旬の予定です。試すときは、公開中のアプリと別のブランチに分けておくと安心です",
-    "BUILD429 — Android のビルドが外部の 429 で失敗する、という報告。JitPack だけにある部品を使うアプリが対象です",
-    "IMPORT — v0 や Bolt のアプリは、GitHub 経由で Rork へ移せます。画面は作り直しですが、Supabase のデータは多くの場合そのままです",
-    "STOREMCP — Claude や ChatGPT に Rork の MCP をつなぐと、ストア審査で気をつける点を聞けます。Rork のアカウントは要りません",
+    "CACHE — Gemini 4 のキャッシュ書き込みは 1/12 から基本単価の1.25倍に。残り11日です。アプリ内 AI の月額の見直しを",
+    "SQLITE — expo-sqlite の Web 版で2つの DB を同時に開くと、同じファイルに書き込まれる、という報告が出ています",
+    "REVIEW — Rork の審査チェックは、iOS アプリを5つの観点で見てくれます。有料プランが必要で、承認を約束するものではありません",
+    "LOCALES — iPhone 用の許可の説明文が Android にも入り、30分後にビルドが失敗した記録。言語ファイルは ios と android に分けておくと安心です",
   ],
   en: [
-    "NEW — Companion, Rork Max or TestFlight? How to pick a way onto a real iPhone. It starts with whose iPhone it is",
-    "PRICE — Gemini 3.8 Flash intro pricing ends 12/31. Recheck the spend cap on your app's AI features at the 1/1 rates",
+    "NEW — Favorites lost on a new phone? How to add a move feature that carries them in one line of text, no account needed",
     "EXPO59 — Expo plans to ship SDK 59 stable in early January. Try it on a separate branch from your live app",
-    "BUILD429 — Android builds on EAS can fail when Maven Central returns a 429, a team reports. Apps with JitPack-only packages are affected",
-    "IMPORT — You can move a v0 or Bolt app to Rork through GitHub. Screens get rebuilt, but Supabase data usually carries over",
-    "STOREMCP — Connect Rork's MCP server to Claude or ChatGPT and ask which store review rules apply to your app. No Rork account needed",
+    "CACHE — Gemini 4 cache writes go to 1.25x the base input rate on 1/12, 11 days from now. Recheck your in-app AI costs",
+    "SQLITE — Open two expo-sqlite databases at once on the web and both can end up writing to the same file, a user reports",
+    "REVIEW — Rork's AI App Store Reviewer checks your iOS app in five areas. It needs a paid plan and doesn't promise approval",
+    "LOCALES — An iPhone permission text leaked into Android and failed a build after 30 minutes. Split locale files into ios and android",
   ]
 };
 
